@@ -73,6 +73,10 @@ class List;
 struct Content;
 } // namespace Dialogs::Stories
 
+namespace Nagram::LastChats {
+class Strip;
+} // namespace Nagram::LastChats
+
 namespace Dialogs {
 
 extern const char kOptionForumHideChatsList[];
@@ -268,6 +272,8 @@ private:
 	void updateJumpToDateVisibility(bool fast = false);
 	void updateSearchFromVisibility(bool fast = false);
 	void updateControlsGeometry();
+	void checkShowLastChats();
+	[[nodiscard]] bool lastChatsShouldShow() const;
 	void refreshTopBars();
 	void showSearchInTopBar(anim::type animated);
 	void checkUpdateStatus();
@@ -389,6 +395,7 @@ private:
 	object_ptr<Ui::ElasticScroll> _scroll;
 	Ui::VerticalLayout *_innerList = nullptr;
 	InnerWidget *_inner = nullptr;
+	std::unique_ptr<Nagram::LastChats::Strip> _lastChats;
 	std::unique_ptr<Suggestions> _suggestions;
 	std::vector<std::unique_ptr<Suggestions>> _hidingSuggestions;
 	object_ptr<BottomButton> _updateTelegram = { nullptr };

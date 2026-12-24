@@ -45,6 +45,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "nagram/chats/options.h"
 #include "nagram/chats/folders.h"
 #include "nagram/chats/community.h"
+#include "nagram/chats/last_chats.h"
 #include "nagram/core/options.h"
 #include "nagram/interface/roundness.h"
 #include "dialogs/ui/dialogs_stories_list.h"
@@ -306,6 +307,35 @@ Widget::Widget(
 	_scroll->widthValue() | rpl::on_next([=](int width) {
 		_innerList->resizeToWidth(width);
 	}, _innerList->lifetime());
+	if (_layout == Layout::Main) {
+		_lastChats = std::make_unique<Nagram::LastChats::Strip>(
+			this,
+			controller);
+		_lastChats->hide();
+		Nagram::LastChats::ModelFor(
+			&controller->session()
+		).changes() | rpl::on_next([=] {
+			checkShowLastChats();
+		}, lifetime());
+		controller->session().data().chatsListLoadedEvents()
+			| rpl::to_empty
+			| rpl::on_next([=] {
+				checkShowLastChats();
+			}, lifetime());
+		controller->session().changes().historyUpdates(
+			Data::HistoryUpdate::Flag::Folder
+		) | rpl::to_empty | rpl::on_next([=] {
+			checkShowLastChats();
+		}, lifetime());
+		Nagram::ForAccount(&controller->session()).changes()
+			| rpl::filter([](std::string_view key) {
+				return key.starts_with("nagram.lastChats");
+			})
+			| rpl::to_empty
+			| rpl::on_next([=] {
+				checkShowLastChats();
+			}, lifetime());
+	}
 	if (_layout == Layout::Main) {
 		SetupLoadingSkeleton(
 			_scroll,
@@ -1956,6 +1986,7 @@ void Widget::updateControlsVisibility(bool fast) {
 	if (_childList && _searchHasFocus) {
 		setInnerFocus();
 	}
+	checkShowLastChats();
 	updateTopBarActionsPosition();
 }
 
@@ -2975,6 +3006,9 @@ void Widget::startSlideAnimation(
 		suggestions->setVisible(false);
 	}
 	_scroll->hide();
+	if (_lastChats) {
+		_lastChats->hide();
+	}
 	if (_stories) {
 		_stories->setToggledHidden(true, false);
 	}
@@ -4698,6 +4732,41 @@ void Widget::updateSearchFromVisibility(bool fast) {
 	}
 }
 
+bool Widget::lastChatsShouldShow() const {
+	if (!_lastChats || _layout != Layout::Main) {
+		return false;
+	}
+	if (!Nagram::ForAccount(&session()).Get(Nagram::Chats::kLastChats)) {
+		return false;
+	}
+	if (_childList
+		|| _openedFolder
+		|| _openedForum
+		|| _openedCommunity) {
+		return false;
+	}
+	if (_suggestions
+		|| !_hidingSuggestions.empty()
+		|| searchHidesTopBarContent()) {
+		return false;
+	}
+	if (width() < 2 * Nagram::LastChats::TileSize()) {
+		return false;
+	}
+	return !Nagram::LastChats::ModelFor(&session()).items().empty();
+}
+
+void Widget::checkShowLastChats() {
+	if (!_lastChats) {
+		return;
+	}
+	const auto shouldShow = lastChatsShouldShow();
+	if (shouldShow == !_lastChats->isHidden()) {
+		return;
+	}
+	updateControlsGeometry();
+}
+
 void Widget::updateControlsGeometry() {
 	if (width() < _narrowWidth) {
 		return;
@@ -4880,17 +4949,33 @@ void Widget::updateControlsGeometry() {
 				&& !searchInPeer())
 				? (_chatFilters->height() * (1. - narrowRatio))
 				: 0);
+		const auto lastChatsShown = lastChatsShouldShow();
+		const auto lastChatsHeight = lastChatsShown
+			? Nagram::LastChats::TileSize()
+			: 0;
+		if (_lastChats) {
+			_lastChats->setVisible(lastChatsShown);
+			if (lastChatsShown) {
+				_lastChats->setGeometry(
+					0,
+					scrollTop,
+					scrollWidth,
+					lastChatsHeight);
+				_lastChats->raise();
+			}
+		}
 		const auto tabsSkip = (_suggestions && _suggestions->tabsOnly())
 			? _suggestions->tabsHeight()
 			: 0;
 		if (tabsSkip) {
 			_suggestions->setGeometry(0, scrollTop, scrollWidth, tabsSkip);
 		}
-		const auto scrollHeight = height() - scrollTop - tabsSkip - bottomSkip;
+		const auto listTop = scrollTop + lastChatsHeight;
+		const auto scrollHeight = height() - listTop - tabsSkip - bottomSkip;
 		const auto wasScrollHeight = _scroll->height();
 		_scroll->setGeometry(
 			0,
-			scrollTop + tabsSkip,
+			listTop + tabsSkip,
 			scrollWidth,
 			scrollHeight);
 		if (_chatsFilterSlideCanvas) {

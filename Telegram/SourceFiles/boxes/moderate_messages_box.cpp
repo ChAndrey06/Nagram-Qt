@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "boxes/moderate_messages_box.h"
+#include "nagram/chats/local_folders.h"
 
 #include "api/api_blocked_peers.h"
 #include "nagram/privacy/display.h"
@@ -444,6 +445,9 @@ void RemoveChatFromFilters(not_null<PeerData*> peer) {
 			MTP_flags(MTPDupdateDialogFilter::Flag::f_filter),
 			MTP_int(filter.id()),
 			tl));
+		if (Nagram::Chats::IsLocalFolder(filter.id())) {
+			continue;
+		}
 		peer->session().api().request(MTPmessages_UpdateDialogFilter(
 			MTP_flags(MTPmessages_UpdateDialogFilter::Flag::f_filter),
 			MTP_int(filter.id()),

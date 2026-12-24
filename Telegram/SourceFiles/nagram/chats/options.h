@@ -199,6 +199,61 @@ inline const auto kReadingPositions = Option<QString>{
 	Category::Chats, "lng_nagram_save_reading_position",
 	static_cast<unsigned>(Flag::Hidden), ValidReadingPositions };
 
+inline constexpr auto kMaximumLastChats = 500;
+
+[[nodiscard]] inline bool ValidLastChats(const QString &value) {
+	if (value.isEmpty()) {
+		return true;
+	}
+	const auto parts = value.split(u',');
+	if (parts.size() > kMaximumLastChats) {
+		return false;
+	}
+	for (const auto &part : parts) {
+		auto ok = false;
+		if (!part.toULongLong(&ok) || !ok) {
+			return false;
+		}
+	}
+	return true;
+}
+
+inline constexpr auto kLastChats = Option<bool>{
+	"nagram.lastChats", Scope::Account, true,
+	Category::Chats, "lng_nagram_last_chats_option" };
+inline constexpr auto kLastChatsCounters = Option<bool>{
+	"nagram.lastChatsCounters", Scope::Account, false,
+	Category::Chats, "lng_nagram_last_chats_counters" };
+inline constexpr auto kLastChatsArchive = Option<bool>{
+	"nagram.lastChatsArchive", Scope::Account, true,
+	Category::Chats, "lng_nagram_last_chats_archive" };
+inline constexpr auto kLastChatsPrivate = Option<bool>{
+	"nagram.lastChatsPrivate", Scope::Account, true,
+	Category::Chats, "lng_nagram_last_chats_private" };
+inline constexpr auto kLastChatsGroups = Option<bool>{
+	"nagram.lastChatsGroups", Scope::Account, true,
+	Category::Chats, "lng_nagram_last_chats_groups" };
+inline constexpr auto kLastChatsChannels = Option<bool>{
+	"nagram.lastChatsChannels", Scope::Account, true,
+	Category::Chats, "lng_nagram_last_chats_channels" };
+inline constexpr auto kLastChatsBots = Option<bool>{
+	"nagram.lastChatsBots", Scope::Account, true,
+	Category::Chats, "lng_nagram_last_chats_bots" };
+inline constexpr auto kLastChatsTopics = Option<bool>{
+	"nagram.lastChatsTopics", Scope::Account, true,
+	Category::Chats, "lng_nagram_last_chats_topics" };
+inline constexpr auto kLastChatsAlbums = Option<bool>{
+	"nagram.lastChatsAlbums", Scope::Account, true,
+	Category::Chats, "lng_nagram_last_chats_albums" };
+inline const auto kLastChatsList = Option<QString>{
+	"nagram.lastChatsList", Scope::Account, QString(),
+	Category::Chats, "lng_nagram_last_chats",
+	static_cast<unsigned>(Flag::Hidden), ValidLastChats };
+inline const auto kLastChatsPinned = Option<QString>{
+	"nagram.lastChatsPinned", Scope::Account, QString(),
+	Category::Chats, "lng_nagram_last_chats",
+	static_cast<unsigned>(Flag::Hidden), ValidLastChats };
+
 inline void RegisterOptions(Registry &registry) {
 	Expects(registry.Add(kCompactList));
 	Expects(registry.Add(kPreviewLines));
@@ -236,6 +291,17 @@ inline void RegisterOptions(Registry &registry) {
 	Expects(registry.Add(kTopBarActions));
 	Expects(registry.Add(kSaveReadingPosition));
 	Expects(registry.Add(kReadingPositions));
+	Expects(registry.Add(kLastChats));
+	Expects(registry.Add(kLastChatsCounters));
+	Expects(registry.Add(kLastChatsArchive));
+	Expects(registry.Add(kLastChatsPrivate));
+	Expects(registry.Add(kLastChatsGroups));
+	Expects(registry.Add(kLastChatsChannels));
+	Expects(registry.Add(kLastChatsBots));
+	Expects(registry.Add(kLastChatsTopics));
+	Expects(registry.Add(kLastChatsAlbums));
+	Expects(registry.Add(kLastChatsList));
+	Expects(registry.Add(kLastChatsPinned));
 }
 
 } // namespace Nagram::Chats

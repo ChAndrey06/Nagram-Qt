@@ -53,7 +53,7 @@ void ChooseFoldersBox(
 		not_null<Ui::Checkbox*> checkbox;
 	};
 	auto rows = std::vector<Row>();
-	for (const auto &filter : history->owner().chatsFilters().list()) {
+	for (const auto &filter : history->owner().chatsFilters().displayList()) {
 		if (!filter.id()) {
 			continue;
 		}
@@ -104,11 +104,17 @@ void WatchJoinedChats(not_null<Window::SessionController*> controller) {
 		Data::PeerUpdate::Flag::ChannelAmIn
 	) | rpl::filter([=](const Data::PeerUpdate &update) {
 		const auto channel = update.peer->asChannel();
+		const auto visibleFolder = [&] {
+			const auto list = session->data().chatsFilters().displayList();
+			return ranges::any_of(list, [](const Data::ChatFilter &filter) {
+				return filter.id() != 0;
+			});
+		};
 		return channel
 			&& channel->amIn()
 			&& ForDevice().Get(kChooseFolderAfterJoin)
 			&& (controller->activeChatCurrent().peer() == update.peer)
-			&& session->data().chatsFilters().has();
+			&& visibleFolder();
 	}) | rpl::on_next([=](const Data::PeerUpdate &update) {
 		const auto history = session->data().history(update.peer);
 		controller->show(Box(ChooseFoldersBox, controller, history));
@@ -129,16 +135,17 @@ void WatchFolderReturn(not_null<Window::SessionController*> controller) {
 	}) | rpl::on_next([=] {
 		const auto filters = &controller->session().data().chatsFilters();
 		const auto wanted = base::take(*origin);
+		const auto visible = filters->displayList();
 		const auto exists = wanted
 			&& ranges::contains(
-				filters->list(),
+				visible,
 				wanted,
 				&Data::ChatFilter::id);
-		const auto id = exists
-			? wanted
-			: filters->allChatsHidden()
-			? filters->displayList().front().id()
+		const auto fallback = (filters->allChatsHidden()
+				&& !visible.empty())
+			? visible.front().id()
 			: FilterId();
+		const auto id = exists ? wanted : fallback;
 		if (id) {
 			controller->setActiveChatsFilter(id);
 		}
@@ -170,9 +177,14 @@ void ResetFilterForFolder(not_null<Window::SessionController*> controller) {
 }
 
 bool RedirectFromAllChats(not_null<Window::SessionController*> controller) {
-	return (EnteringFolder != controller)
-		&& !controller->openedFolder().current()
-		&& controller->session().data().chatsFilters().allChatsHidden();
+	const auto &filters = controller->session().data().chatsFilters();
+	if (EnteringFolder == controller
+		|| controller->openedFolder().current()
+		|| !filters.allChatsHidden()) {
+		return false;
+	}
+	const auto list = filters.displayList();
+	return !list.empty() && list.front().id() != 0;
 }
 
 namespace {

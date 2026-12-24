@@ -46,9 +46,11 @@ public:
 	};
 	void setSectionIcons(std::vector<SectionIcon> icons);
 	void setLockedFrom(int index);
+	void setLockedSections(std::vector<bool> locked);
 	[[nodiscard]] int lockedFrom() const {
 		return _lockedFrom;
 	}
+	[[nodiscard]] bool sectionLocked(int index) const;
 
 	[[nodiscard]] rpl::producer<int> contextMenuRequested() const;
 	[[nodiscard]] rpl::producer<> lockedClicked() const;
@@ -104,6 +106,7 @@ private:
 	std::vector<SectionIcon> _sectionIcons;
 	std::vector<int> _cachedBadgeWidths;
 	int _cachedBadgeHeight = 0;
+	std::vector<bool> _lockedSections;
 	int _lockedFrom = 0;
 	int _lockedFromX = 0;
 	bool _lockedPressed = false;

@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "nagram/chats/managed_folders.h"
 #include "nagram/chats/options.h"
 #include "nagram/chats/folders.h"
+#include "nagram/chats/local_folders.h"
 #include "nagram/core/options.h"
 
 #include "api/api_chat_filters_remove_manager.h"
@@ -161,7 +162,9 @@ void ShowFiltersListMenu(
 		parent,
 		st::popupMenuWithIcons);
 
-	const auto premiumFrom = session->data().chatsFilters().displayLimit();
+	const auto locked = Nagram::Chats::LockedFolders(
+		list,
+		Nagram::Chats::TelegramFolderAllowance(session));
 
 	for (auto i = 0; i < list.size(); ++i) {
 		const auto title = list[i].title();
@@ -183,7 +186,7 @@ void ShowFiltersListMenu(
 			callback,
 			icon,
 			icon);
-		item->setEnabled(i < premiumFrom);
+		item->setEnabled(i >= int(locked.size()) || !locked[i]);
 		if (!title.text.empty()) {
 			const auto context = Core::TextContext({
 				.session = session,
@@ -401,6 +404,10 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
 		const auto tabs = Nagram::Chats::FolderTabs(
 			list,
 			trackActiveFilterAndUnreadAndReorder);
+		auto locked = Nagram::Chats::LockedFolders(
+			list,
+			Nagram::Chats::TelegramFolderAllowance(session));
+		locked.resize(tabs.size(), false);
 		const auto withIcons = HorizontalChatsFiltersTabsMode(
 			Core::App().settings().chatFiltersTabsMode()
 		) != ChatsFiltersTabsMode::TextOnly;
@@ -450,36 +457,42 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
 				std::move(titles),
 				context,
 				paused);
+		slider->setLockedSections(locked);
 		slider->setSectionIcons(
 			Nagram::Chats::FolderTabIcons(tabs, std::move(icons)));
+		const auto updateReorderRestrictions = [&](bool restart) {
+			if (!state->reorder) {
+				return;
+			}
+			const auto reorderAll = session->user()->isPremium();
+			if (restart) {
+				state->reorder->cancel();
+			}
+			state->reorder->clearPinnedIntervals();
+			if (!reorderAll
+				&& !session->data().chatsFilters().allChatsHidden()) {
+				state->reorder->addPinnedInterval(0, 1);
+			}
+			for (auto i = 0; i != int(locked.size()); ++i) {
+				if (locked[i]) {
+					state->reorder->addPinnedInterval(i, 1);
+				}
+			}
+			state->reorder->addPinnedInterval(list.size(), 2);
+		};
 		if (!sectionsChanged) {
+			// Labels/sections did not change, so keep the existing reorder
+			// entries and mouse subscription alive; only refresh the masks.
+			updateReorderRestrictions(false);
 			return;
 		}
 		state->rebuildLifetime.destroy();
 		slider->fitWidthToSections();
 		{
-			const auto reorderAll = session->user()->isPremium();
-			const auto maxLimit = (reorderAll ? 1 : 0)
-				+ Data::PremiumLimits(session).dialogFiltersCurrent();
-			const auto premiumFrom = session->data().chatsFilters().displayLimit();
-			slider->setLockedFrom((premiumFrom >= list.size())
-				? 0
-				: premiumFrom);
 			slider->lockedClicked() | rpl::on_next([=] {
 				controller->show(Box(FiltersLimitBox, session, std::nullopt));
 			}, state->rebuildLifetime);
-			if (state->reorder) {
-				state->reorder->cancel();
-				state->reorder->clearPinnedIntervals();
-				if (!reorderAll
-					&& !session->data().chatsFilters().allChatsHidden()) {
-					state->reorder->addPinnedInterval(0, 1);
-				}
-				state->reorder->addPinnedInterval(
-					premiumFrom,
-					std::max(1, int(list.size()) - maxLimit));
-				state->reorder->addPinnedInterval(list.size(), 2);
-			}
+			updateReorderRestrictions(true);
 		}
 		if (trackActiveFilterAndUnreadAndReorder) {
 			reassignUnreadValue();
@@ -516,12 +529,14 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
 		if (trackActiveFilterAndUnreadAndReorder) {
 			controller->activeChatsFilter(
 			) | rpl::on_next([=](FilterId id) {
-				if (!id && Nagram::Chats::RedirectFromAllChats(controller)) {
-					controller->setActiveChatsFilter(
-						session->data().chatsFilters().displayList().front().id());
+				const auto list = session->data().chatsFilters().displayList();
+				if (!id
+					&& Nagram::Chats::RedirectFromAllChats(controller)
+					&& !list.empty()
+					&& list.front().id()) {
+					controller->setActiveChatsFilter(list.front().id());
 					return;
 				}
-				const auto list = session->data().chatsFilters().displayList();
 				for (auto i = 0; i < list.size(); ++i) {
 					if (list[i].id() == id) {
 						state->ignoreActivation = true;
@@ -634,15 +649,18 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
 			const auto count = std::min(
 				slider->sectionsCount(),
 				int(session->data().chatsFilters().displayList().size()));
-			const auto locked = slider->lockedFrom();
-			const auto limit = locked ? locked : count;
-			if (limit <= 1) {
+			if (count <= 1) {
 				return;
 			}
 			const auto back = (request.action == Qt::Key_Backtab);
-			const auto current = std::min(slider->activeSection(), limit - 1);
-			const auto next = (current + (back ? -1 : 1) + limit) % limit;
-			slider->setActiveSection(next);
+			auto next = slider->activeSection();
+			for (auto step = 0; step != count; ++step) {
+				next = (next + (back ? -1 : 1) + count) % count;
+				if (!slider->sectionLocked(next)) {
+					slider->setActiveSection(next);
+					break;
+				}
+			}
 		}, wrap->lifetime());
 	}
 

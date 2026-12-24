@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "boxes/filters/edit_filter_box.h"
+#include "nagram/chats/local_folders.h"
 
 #include "nagram/chats/recent_chats.h"
 #include "apiwrap.h"
@@ -1073,6 +1074,13 @@ void EditFilterBox(
 		).withColorIndex(colorIndex);
 	};
 
+	if (filter.chatlist()
+		&& !Nagram::Chats::IsLocalFolder(filter.id())) {
+		window->session().data().chatsFilters().reloadChatlistLinks(
+			filter.id());
+	}
+
+	if (!Nagram::Chats::IsLocalFolder(filter.id())) {
 	Ui::AddSubsectionTitle(
 		content,
 		rpl::conditional(
@@ -1083,11 +1091,6 @@ void EditFilterBox(
 	state->hasLinks.changes() | rpl::on_next([=] {
 		content->resizeToWidth(content->widthNoMargins());
 	}, content->lifetime());
-
-	if (filter.chatlist()) {
-		window->session().data().chatsFilters().reloadChatlistLinks(
-			filter.id());
-	}
 
 	const auto createLink = AddToggledButton(
 		content,
@@ -1160,6 +1163,7 @@ void EditFilterBox(
 			state->hasLinks.value(),
 			tr::lng_filters_link_about_many(),
 			tr::lng_filters_link_about()));
+	}
 
 	const auto show = box->uiShow();
 	const auto refreshPreviews = [=] {
@@ -1219,6 +1223,10 @@ void EditExistingFilter(
 	const auto doneCallback = [=](const Data::ChatFilter &result) {
 		Expects(id == result.id());
 
+		if (Nagram::Chats::IsLocalFolder(id)) {
+			session->data().chatsFilters().set(result);
+			return;
+		}
 		const auto tl = result.tl();
 		session->data().chatsFilters().apply(MTP_updateDialogFilter(
 			MTP_flags(MTPDupdateDialogFilter::Flag::f_filter),

@@ -186,6 +186,14 @@ EntitiesInText EntitiesFromMTP(
 					.userId = UserId(data.vuser_id()).bare,
 					.accessHash = data.vaccess_hash().v,
 				});
+			}, [&](const MTPDinputUserFromMessage &data) {
+				const auto userId = UserId(data.vuser_id());
+				const auto user = session->data().userLoaded(userId);
+				return MentionNameDataFromFields({
+					.selfId = session->userId().bare,
+					.userId = userId.bare,
+					.accessHash = user ? user->accessHash() : 0,
+				});
 			}, [](const auto &) {
 				return QString();
 			});

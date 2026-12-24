@@ -33,6 +33,7 @@ set(nagram_sources
     nagram/chats/startup_folder.cpp
     nagram/chats/sort.cpp
     nagram/chats/recent_chats.cpp
+    nagram/chats/last_chats.cpp
     nagram/chats/local_pins.cpp
     nagram/chats/local_pins_model.cpp
     nagram/chats/cleanup.cpp
@@ -46,7 +47,15 @@ set(nagram_sources
     nagram/chats/community.cpp
     nagram/chats/contacts.cpp
     nagram/chats/folders.cpp
+    nagram/chats/local_folders.cpp
+    nagram/chats/local_folder_adapters.cpp
     nagram/chats/managed_folders.cpp
+    nagram/ngs/folders.cpp
+    nagram/ngs/json.cpp
+    nagram/ngs/package.cpp
+    nagram/ngs/settings.cpp
+    nagram/ngs/transport.cpp
+    nagram/ngs_sync/service.cpp
     nagram/chats/userpic_recovery.cpp
     nagram/interface/roundness.cpp
     nagram/settings/interface.cpp
@@ -124,10 +133,13 @@ set(nagram_sources
     nagram/settings/rules.cpp
     nagram/settings/network.cpp
     nagram/settings/chats.cpp
+    nagram/settings/last_chats.cpp
     nagram/settings/compose.cpp
 	nagram/settings/config.cpp
     nagram/settings/cloud_sync.cpp
+    nagram/settings/ngs_sync.cpp
     nagram/core/cloud_storage.cpp
+    nagram/core/cloud_storage_values.cpp
     nagram/sync/cloud_storage.cpp
     nagram/sync/model.cpp
     nagram/sync/saved_messages.cpp
@@ -298,6 +310,13 @@ if (DESKTOP_APP_TEST_APPS)
         nagram/tests/test_privacy.cpp
         nagram/tests/test_p3_misc.cpp
         nagram/tests/test_local_lists.cpp
+        nagram/tests/test_ngs.cpp
+        nagram/ngs/folders.cpp
+        nagram/ngs/json.cpp
+        nagram/ngs/transport.cpp
+        nagram/chats/local_folder_adapters.cpp
+        nagram/core/cloud_storage_values.cpp
+        nagram/ngs/settings.cpp
         nagram/tests/test_network.cpp
         nagram/tests/test_media.cpp
         nagram/tests/test_sync.cpp

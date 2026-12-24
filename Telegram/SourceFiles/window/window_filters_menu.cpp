@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "window/window_filters_menu.h"
 #include "nagram/chats/folders.h"
+#include "nagram/chats/local_folders.h"
 #include "nagram/interface/settings_pane.h"
 #include "nagram/chats/managed_folders.h"
 #include "nagram/chats/options.h"
@@ -182,7 +183,10 @@ void FiltersMenu::setup() {
 		return (id != _activeFilterId);
 	}) | rpl::on_next([=](FilterId id) {
 		if (!id && Nagram::Chats::RedirectFromAllChats(_session)) {
-			_session->setActiveChatsFilter(filters->displayList().front().id());
+			const auto list = filters->displayList();
+			if (!list.empty() && list.front().id()) {
+				_session->setActiveChatsFilter(list.front().id());
+			}
 			return;
 		}
 		if (!_list) {
@@ -383,18 +387,21 @@ void FiltersMenu::refresh() {
 	if (!_list) {
 		setupList();
 	}
+	const auto display = filters->displayList();
+	const auto locked = Nagram::Chats::LockedFolders(
+		display,
+		Nagram::Chats::TelegramFolderAllowance(&_session->session()));
 	_reorder->cancel();
 
 	_reorder->clearPinnedIntervals();
-	const auto maxLimit = (reorderAll ? 1 : 0)
-		+ Data::PremiumLimits(&_session->session()).dialogFiltersCurrent();
-	const auto premiumFrom = filters->displayLimit();
 	if (!reorderAll && !filters->allChatsHidden()) {
 		_reorder->addPinnedInterval(0, 1);
 	}
-	_reorder->addPinnedInterval(
-		premiumFrom,
-		std::max(1, int(filters->displayList().size()) - maxLimit));
+	for (auto i = 0; i != int(locked.size()); ++i) {
+		if (locked[i]) {
+			_reorder->addPinnedInterval(i, 1);
+		}
+	}
 
 	// Remember which folder holds keyboard focus so the roving Tab-stop can be
 	// re-established on its replacement after the rebuild: the new buttons are
@@ -411,16 +418,21 @@ void FiltersMenu::refresh() {
 	auto now = base::flat_map<int, base::unique_qptr<Ui::SideBarButton>>();
 	if (!_session->activeChatsFilterCurrent()
 		&& Nagram::Chats::RedirectFromAllChats(_session)) {
-		_session->setActiveChatsFilter(filters->displayList().front().id());
+		const auto list = filters->displayList();
+		if (!list.empty() && list.front().id()) {
+			_session->setActiveChatsFilter(list.front().id());
+		}
 	}
 	const auto &currentFilter = _session->activeChatsFilterCurrent();
 	using Mode = Ui::ChatsFiltersTabsMode;
 	const auto withIcons = (tabsMode() != Mode::TextOnly);
 	_titleIconsLifetime.destroy();
-	for (const auto &filter : filters->displayList()) {
-		const auto nextIsLocked = (now.size() >= premiumFrom);
+	for (auto index = 0; index != int(display.size()); ++index) {
+		const auto &filter = display[index];
+		const auto nextIsLocked = (index < int(locked.size()))
+			&& locked[index];
 		if (nextIsLocked && (currentFilter == filter.id())) {
-			_session->setActiveChatsFilter(filters->displayList().front().id());
+			_session->setActiveChatsFilter(display.front().id());
 		}
 		const auto title = filter.title();
 		const auto titleIcon = (withIcons && filter.id())

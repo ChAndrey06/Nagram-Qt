@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "boxes/choose_filter_box.h"
+#include "nagram/chats/local_folders.h"
 
 #include "apiwrap.h"
 #include "base/qt/qt_key_modifiers.h"
@@ -213,6 +214,9 @@ void ChangeFilterById(
 		const auto was = *i;
 		const auto filter = ChangedFilter(was, history, add);
 		history->owner().chatsFilters().set(filter);
+		if (Nagram::Chats::IsLocalFolder(filter.id())) {
+			return;
+		}
 		history->session().api().request(MTPmessages_UpdateDialogFilter(
 			MTP_flags(MTPmessages_UpdateDialogFilter::Flag::f_filter),
 			MTP_int(filter.id()),
@@ -264,7 +268,8 @@ bool ChooseFilterValidator::canAdd() const {
 	if (communityAddBlocked()) {
 		return false;
 	}
-	for (const auto &filter : _history->owner().chatsFilters().list()) {
+	const auto list = _history->owner().chatsFilters().displayList();
+	for (const auto &filter : list) {
 		if (filter.id() && !filter.contains(_history)) {
 			return true;
 		}
@@ -328,7 +333,8 @@ void FillChooseFilterMenu(
 		not_null<History*> history) {
 	const auto weak = base::make_weak(controller);
 	const auto validator = ChooseFilterValidator(history);
-	const auto &list = history->owner().chatsFilters().list();
+	const auto &fullList = history->owner().chatsFilters().list();
+	const auto list = history->owner().chatsFilters().displayList();
 	const auto showColors = history->owner().chatsFilters().tagsEnabled();
 	const auto suppressClose = menu->lifetime().make_state<bool>(false);
 	for (const auto &filter : list) {
@@ -395,7 +401,15 @@ void FillChooseFilterMenu(
 	const auto limit = [session = &controller->session()] {
 		return Data::PremiumLimits(session).dialogFiltersCurrent();
 	};
-	if ((list.size() - 1) < limit()) {
+	const auto telegramCount = [](const std::vector<Data::ChatFilter> &list) {
+		return int(ranges::count_if(list, [](const Data::ChatFilter &filter) {
+			return filter.id()
+				&& !Nagram::Chats::IsLocalFolder(filter.id());
+		}));
+	};
+	const auto weakSession = base::make_weak(&controller->session());
+	if (Nagram::Chats::CreatesLocalFolders()
+		|| telegramCount(fullList) < limit()) {
 		menu->addAction(tr::lng_filters_create(tr::now), [=] {
 			const auto strong = weak.get();
 			if (!strong) {
@@ -403,24 +417,40 @@ void FillChooseFilterMenu(
 			}
 			const auto session = &strong->session();
 			const auto &list = session->data().chatsFilters().list();
-			if ((list.size() - 1) >= limit()) {
+			const auto createsLocal = Nagram::Chats::CreatesLocalFolders();
+			if (!createsLocal && telegramCount(list) >= limit()) {
 				return;
 			}
-			const auto chooseNextId = [&] {
-				auto id = 2;
-				while (ranges::contains(list, id, &Data::ChatFilter::id)) {
-					++id;
-				}
-				return id;
-			};
 			auto filter =
 				Data::ChatFilter({}, {}, {}, {}, {}, { history }, {}, {});
+			if (createsLocal) {
+				filter = filter.withId(
+					Nagram::Chats::NewLocalFolderId(session));
+			}
 			const auto saveAnd = [=](
 					const Data::ChatFilter &filter,
 					Fn<void(Data::ChatFilter)> next) {
-				const auto updated = filter.withId(
-					filter.id() ? filter.id() : chooseNextId());
-				session->api().request(MTPmessages_UpdateDialogFilter(
+				const auto current = weakSession.get();
+				if (!current) {
+					return;
+				}
+				auto updated = filter;
+				if (!updated.id()) {
+					const auto &live = current->data().chatsFilters().list();
+					auto id = FilterId(2);
+					while (ranges::contains(live, id, &Data::ChatFilter::id)) {
+						++id;
+					}
+					updated = updated.withId(id);
+				}
+				if (Nagram::Chats::IsLocalFolder(updated.id())) {
+					current->data().chatsFilters().set(updated);
+					if (next) {
+						next(updated);
+					}
+					return;
+				}
+				current->api().request(MTPmessages_UpdateDialogFilter(
 					MTP_flags(MTPmessages_UpdateDialogFilter::Flag::f_filter),
 					MTP_int(updated.id()),
 					updated.tl()
@@ -428,7 +458,9 @@ void FillChooseFilterMenu(
 					if (next) {
 						next(updated);
 					}
-					session->data().chatsFilters().reload();
+					if (const auto session = weakSession.get()) {
+						session->data().chatsFilters().reload();
+					}
 				}).send();
 			};
 			const auto send = [=](const Data::ChatFilter &filter) {
@@ -457,7 +489,7 @@ bool FillChooseFilterWithAdminedGroupsMenu(
 		std::shared_ptr<std::vector<PeerId>> collectCommon) {
 	const auto weak = base::make_weak(controller);
 	const auto session = &controller->session();
-	const auto &list = session->data().chatsFilters().list();
+	const auto list = session->data().chatsFilters().displayList();
 	const auto showColors = session->data().chatsFilters().tagsEnabled();
 	auto added = 0;
 	for (const auto &filter : list) {

@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "boxes/filters/edit_filter_links.h"
 
 #include "apiwrap.h"
+#include "nagram/chats/local_folders.h"
 #include "boxes/peers/edit_peer_invite_link.h" // InviteLinkQrBox.
 #include "boxes/peer_list_box.h"
 #include "boxes/premium_limits_box.h"
@@ -1013,6 +1014,10 @@ void ExportFilterLink(
 		const std::vector<not_null<PeerData*>> &peers,
 		Fn<void(Data::ChatFilterLink)> done,
 		Fn<void(QString)> fail) {
+	if (Nagram::Chats::IsLocalFolder(id)) {
+		fail(tr::lng_filters_link_cant(tr::now));
+		return;
+	}
 	Expects(!peers.empty());
 
 	const auto front = peers.front();
@@ -1043,6 +1048,10 @@ void EditLinkChats(
 		const Data::ChatFilterLink &link,
 		base::flat_set<not_null<PeerData*>> peers,
 		Fn<void(QString)> done) {
+	if (Nagram::Chats::IsLocalFolder(link.id)) {
+		done(tr::lng_filters_link_cant(tr::now));
+		return;
+	}
 	Expects(!peers.empty());
 	Expects(link.id != 0);
 	Expects(!link.url.isEmpty());

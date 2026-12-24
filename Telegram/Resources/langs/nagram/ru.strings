@@ -1,0 +1,27 @@
+/*
+Nagram Desktop Russian defaults. Only keys not provided by the official
+Telegram language pack are listed here; missing keys fall back to English.
+Every key uses the lng_nagram_ prefix.
+*/
+"lng_nagram_last_chats" = "Панель недавних чатов";
+"lng_nagram_last_chats_option" = "Включить панель недавних чатов";
+"lng_nagram_last_chats_counters" = "Показывать счётчики и реакции";
+"lng_nagram_last_chats_archive" = "Учитывать архивные чаты";
+"lng_nagram_last_chats_types" = "Типы чатов";
+"lng_nagram_last_chats_private" = "Личные чаты";
+"lng_nagram_last_chats_groups" = "Группы";
+"lng_nagram_last_chats_channels" = "Каналы";
+"lng_nagram_last_chats_bots" = "Боты";
+"lng_nagram_last_chats_topics" = "Темы";
+"lng_nagram_last_chats_albums" = "Альбомы";
+"lng_nagram_last_chats_note" = "Показывает полосу недавно открытых чатов над списком чатов. Список хранится на этом устройстве для каждого аккаунта; закреплённые чаты остаются первыми и сохраняются при очистке.";
+"lng_nagram_last_chats_pin" = "Закрепить";
+"lng_nagram_last_chats_unpin" = "Открепить";
+"lng_nagram_last_chats_remove" = "Убрать из недавних";
+"lng_nagram_last_chats_clear" = "Очистить недавние";
+"lng_nagram_last_chats_clear_sure" = "Вы уверены, что хотите очистить список недавних чатов? Сами чаты не удаляются.";
+"lng_nagram_last_chats_settings" = "Настройки";
+"lng_nagram_ngs_sync_invalid_baseline" = "Сохранённая основа синхронизации повреждена или неполна. Загрузка отменена.";
+"lng_nagram_ngs_sync_invalid_destination" = "Выбранный канал синхронизации больше не является вашим приватным каналом вещания.";
+"lng_nagram_last_chats_disable" = "Отключить";
+"lng_nagram_ngs_sync_versions_damaged" = "Некоторые сохранённые версии повреждены и пропущены: {slots}";

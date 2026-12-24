@@ -10,6 +10,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_chat_filters.h"
 #include "apiwrap.h"
 #include "boxes/filters/edit_filter_box.h"
+#include "nagram/chats/local_folders.h"
+#include "nagram/core/options.h"
 #include "boxes/premium_limits_box.h"
 #include "boxes/premium_preview_box.h"
 #include "core/application.h"
@@ -117,6 +119,7 @@ struct FilterRow {
 	not_null<FilterRowButton*> button;
 	Data::ChatFilter filter;
 	bool removed = false;
+	bool edited = false;
 	mtpRequestId removePeersRequestId = 0;
 	std::vector<not_null<PeerData*>> suggestRemovePeers;
 	std::vector<not_null<PeerData*>> removePeers;
@@ -417,7 +420,9 @@ void SetupFilterRowButton(
 			return;
 		}
 		const auto doneCallback = [=](const Data::ChatFilter &result) {
-			find(button)->filter = result;
+			const auto row = find(button);
+			row->filter = result;
+			row->edited = true;
 			button->updateData(result);
 		};
 		const auto saveAnd = [=](
@@ -452,10 +457,12 @@ not_null<Ui::VerticalLayout*> SetupFoldersList(
 		return &*i;
 	};
 	const auto showLimitReached = [=] {
-		const auto removed = ranges::count_if(
+		const auto count = int(ranges::count_if(
 			state->rows,
-			&FilterRow::removed);
-		const auto count = int(state->rows.size() - removed);
+			[](const FilterRow &row) {
+				return !row.removed
+					&& !Nagram::Chats::IsLocalFolder(row.filter.id());
+			}));
 		if (count < limit()) {
 			return false;
 		}
@@ -510,7 +517,9 @@ not_null<Ui::VerticalLayout*> SetupFoldersList(
 		const auto row = find(button);
 		if (row->removed || row->removePeersRequestId > 0) {
 			return;
-		} else if (row->filter.chatlist() && !row->removePeersRequestId) {
+		} else if (row->filter.chatlist()
+			&& !Nagram::Chats::IsLocalFolder(row->filter.id())
+			&& !row->removePeersRequestId) {
 			row->removePeersRequestId = session->api().request(
 				MTPchatlists_GetLeaveChatlistSuggestions(
 					MTP_inputChatlistDialogFilter(
@@ -535,7 +544,9 @@ not_null<Ui::VerticalLayout*> SetupFoldersList(
 	};
 	const auto wrap = container->add(object_ptr<Ui::VerticalLayout>(
 		container));
-	const auto addFilter = [=](const Data::ChatFilter &filter) {
+	const auto addFilter = [=](
+			const Data::ChatFilter &filter,
+			bool edited = false) {
 		const auto button = wrap->add(
 			object_ptr<FilterRowButton>(wrap, session, filter));
 		button->removeRequests(
@@ -544,6 +555,7 @@ not_null<Ui::VerticalLayout*> SetupFoldersList(
 		}, button->lifetime());
 		SetupFilterRowButton(controller, state, button, showLimitReached, find);
 		state->rows.push_back({ button, filter });
+		state->rows.back().edited = edited;
 		state->count = state->rows.size();
 
 		const auto filters = &controller->session().data().chatsFilters();
@@ -613,16 +625,22 @@ not_null<Ui::VerticalLayout*> SetupFoldersList(
 		highlights->push_back({ u"folders/create"_q, { createButton.get() } });
 	}
 	createButton->setClickedCallback([=] {
-		if (showLimitReached()) {
+		if (!Nagram::Chats::CreatesLocalFolders() && showLimitReached()) {
 			return;
+		}
+		auto initial = Data::ChatFilter();
+		if (Nagram::Chats::CreatesLocalFolders()) {
+			initial = initial.withId(Nagram::Chats::NewLocalFolderId(session));
 		}
 		const auto created = std::make_shared<FilterRowButton*>(nullptr);
 		const auto doneCallback = [=](const Data::ChatFilter &result) {
 			if (const auto button = *created) {
-				find(button)->filter = result;
+				const auto row = find(button);
+				row->filter = result;
+				row->edited = true;
 				button->updateData(result);
 			} else {
-				*created = addFilter(result);
+				*created = addFilter(result, true);
 			}
 		};
 		const auto saveAnd = [=](
@@ -634,7 +652,7 @@ not_null<Ui::VerticalLayout*> SetupFoldersList(
 		controller->window().show(Box(
 			EditFilterBox,
 			controller,
-			Data::ChatFilter(),
+			std::move(initial),
 			crl::guard(container, doneCallback),
 			crl::guard(container, saveAnd)));
 	});
@@ -653,7 +671,9 @@ not_null<Ui::VerticalLayout*> SetupFoldersList(
 		auto result = base::flat_map<not_null<FilterRowButton*>, FilterId>();
 		for (auto &row : state->rows) {
 			const auto id = row.filter.id();
-			if (row.removed) {
+			if (row.removed
+				|| !row.edited
+				|| Nagram::Chats::IsLocalFolder(id)) {
 				continue;
 			} else if (!id
 				|| !ranges::contains(list, id, &Data::ChatFilter::id)) {
@@ -670,15 +690,16 @@ not_null<Ui::VerticalLayout*> SetupFoldersList(
 
 		auto updated = Data::ChatFilter();
 
-		auto order = std::vector<FilterId>();
 		auto updates = std::vector<MTPUpdate>();
 		auto addRequests = std::vector<MTPmessages_UpdateDialogFilter>();
 		auto removeRequests = std::vector<MTPmessages_UpdateDialogFilter>();
 		auto removeChatlistRequests = std::vector<MTPchatlists_LeaveChatlist>();
+		auto removedIds = base::flat_set<FilterId>();
+		auto addedIds = std::vector<FilterId>();
+		auto localChanged = false;
 
 		const auto &realFilters = session->data().chatsFilters();
 		const auto &list = realFilters.list();
-		order.reserve(state->rows.size());
 		for (auto &row : state->rows) {
 			if (row.button.get() == single) {
 				updated = row.filter;
@@ -686,10 +707,21 @@ not_null<Ui::VerticalLayout*> SetupFoldersList(
 			const auto id = row.filter.id();
 			const auto removed = row.removed;
 			const auto i = ranges::find(list, id, &Data::ChatFilter::id);
-			if (removed && (i == end(list) || id == FilterId(0))) {
+			const auto live = (i != end(list));
+			if (!row.edited && !removed) {
+				// Untouched row: never push stale state over the live model.
 				continue;
-			} else if (!removed && i != end(list) && *i == row.filter) {
-				order.push_back(id);
+			}
+			if (removed) {
+				row.edited = false;
+				if (id != 0) {
+					removedIds.emplace(id);
+				}
+				if (!live || id == 0) {
+					continue;
+				}
+			} else if (live && *i == row.filter) {
+				row.edited = false;
 				continue;
 			}
 			const auto newId = ids.take(row.button).value_or(id);
@@ -703,7 +735,18 @@ not_null<Ui::VerticalLayout*> SetupFoldersList(
 			const auto tl = removed
 				? MTPDialogFilter()
 				: row.filter.tl(newId);
+			const auto isLocal = Nagram::Chats::IsLocalFolder(newId);
+			if (isLocal) {
+				localChanged = true;
+			}
+			if (!removed
+				&& newId != 0
+				&& !ranges::contains(list, newId, &Data::ChatFilter::id)
+				&& !ranges::contains(addedIds, newId)) {
+				addedIds.push_back(newId);
+			}
 			const auto removeChatlistWithChats = removed
+				&& !isLocal
 				&& row.filter.chatlist()
 				&& !row.removePeers.empty();
 			if (removeChatlistWithChats) {
@@ -716,7 +759,7 @@ not_null<Ui::VerticalLayout*> SetupFoldersList(
 					MTPchatlists_LeaveChatlist(
 						MTP_inputChatlistDialogFilter(MTP_int(newId)),
 						MTP_vector<MTPInputPeer>(std::move(inputs))));
-			} else {
+			} else if (!isLocal) {
 				const auto request = MTPmessages_UpdateDialogFilter(
 					MTP_flags(removed
 						? MTPmessages_UpdateDialogFilter::Flag(0)
@@ -727,7 +770,6 @@ not_null<Ui::VerticalLayout*> SetupFoldersList(
 					removeRequests.push_back(request);
 				} else {
 					addRequests.push_back(request);
-					order.push_back(newId);
 				}
 			}
 			updates.push_back(MTP_updateDialogFilter(
@@ -736,6 +778,23 @@ not_null<Ui::VerticalLayout*> SetupFoldersList(
 					: MTPDupdateDialogFilter::Flag::f_filter),
 				MTP_int(newId),
 				tl));
+			row.edited = false;
+		}
+		// The list page has no reordering of its own: keep the live folder
+		// order (including Telegram reorders from other windows) and append
+		// folders created or re-identified on this page.
+		auto order = std::vector<FilterId>();
+		order.reserve(list.size() + addedIds.size());
+		for (const auto &filter : list) {
+			const auto id = filter.id();
+			if (!removedIds.contains(id)) {
+				order.push_back(id);
+			}
+		}
+		for (const auto id : addedIds) {
+			if (!ranges::contains(order, id)) {
+				order.push_back(id);
+			}
 		}
 		if (!ranges::contains(order, FilterId(0))) {
 			auto position = 0;
@@ -750,6 +809,7 @@ not_null<Ui::VerticalLayout*> SetupFoldersList(
 			}
 			order.insert(order.begin() + position, FilterId(0));
 		}
+
 		if (next) {
 			for (auto i = state->rows.begin(); i != state->rows.end();) {
 				if (i->removed) {
@@ -769,7 +829,8 @@ not_null<Ui::VerticalLayout*> SetupFoldersList(
 			updates = std::move(updates),
 			addRequests = std::move(addRequests),
 			removeRequests = std::move(removeRequests),
-			removeChatlistRequests = std::move(removeChatlistRequests)
+			removeChatlistRequests = std::move(removeChatlistRequests),
+			localChanged
 		] {
 			const auto api = &session->api();
 			const auto filters = &session->data().chatsFilters();
@@ -805,7 +866,7 @@ not_null<Ui::VerticalLayout*> SetupFoldersList(
 			sendRequests(removeRequests);
 			sendRequests(removeChatlistRequests);
 			sendRequests(addRequests);
-			if (!order.empty() && !addRequests.empty()) {
+			if (!order.empty() && (!addRequests.empty() || localChanged)) {
 				filters->saveOrder(order, previousId);
 			}
 			checkFinished();
@@ -827,10 +888,12 @@ void SetupRecommendedSection(
 	};
 
 	const auto showLimitReached = [=] {
-		const auto removed = ranges::count_if(
+		const auto count = int(ranges::count_if(
 			state->rows,
-			&FilterRow::removed);
-		const auto count = int(state->rows.size() - removed);
+			[](const FilterRow &row) {
+				return !row.removed
+					&& !Nagram::Chats::IsLocalFolder(row.filter.id());
+			}));
 		if (count < limit()) {
 			return false;
 		}
@@ -844,7 +907,7 @@ void SetupRecommendedSection(
 		return &*i;
 	};
 
-	const auto addFilter = [=](const Data::ChatFilter &filter) {
+		const auto addFilter = [=](const Data::ChatFilter &filter) {
 		const auto button = filtersWrap->add(
 			object_ptr<FilterRowButton>(filtersWrap, session, filter));
 		button->removeRequests(
@@ -855,6 +918,7 @@ void SetupRecommendedSection(
 		}, button->lifetime());
 		SetupFilterRowButton(controller, state, button, showLimitReached, find);
 		state->rows.push_back({ button, filter });
+		state->rows.back().edited = true;
 		state->count = state->rows.size();
 
 		filtersWrap->resizeToWidth(container->width());
@@ -1209,6 +1273,63 @@ void BuildViewSection(SectionBuilder &builder) {
 	});
 }
 
+void BuildLocalFoldersSection(
+		SectionBuilder &builder,
+		not_null<Window::SessionController*> controller) {
+	const auto session = &controller->session();
+	builder.addDividerText(tr::lng_nagram_folders_about());
+	const auto addToggle = [&](
+			const Nagram::Option<bool> *option,
+			rpl::producer<QString> title,
+			QString id,
+			QStringList keywords) {
+		const auto button = builder.addButton({
+			.id = std::move(id),
+			.title = std::move(title),
+			.st = &st::settingsButtonNoIcon,
+			.toggled = Nagram::ForDevice().Value(*option),
+			.keywords = std::move(keywords),
+		});
+		if (button) {
+			button->toggledChanges(
+			) | rpl::on_next(crl::guard(controller, [=](bool value) {
+				Expects(Nagram::ForDevice().Set(*option, value));
+				if (option == &Nagram::Chats::kShowOnlyNagramFolders
+					&& value) {
+					const auto active = controller->activeChatsFilterCurrent();
+					if (active && !Nagram::Chats::IsLocalFolder(active)) {
+						controller->setActiveChatsFilter(0);
+					}
+				}
+				session->data().chatsFilters().refreshLocalFolders();
+			}), button->lifetime());
+		}
+	};
+	addToggle(
+		&Nagram::Chats::kNagramFolders,
+		tr::lng_nagram_folders_option(),
+		u"folders/nagram-folders"_q,
+		{ u"nagram"_q, u"local"_q });
+	addToggle(
+		&Nagram::Chats::kShowOnlyNagramFolders,
+		tr::lng_nagram_show_only_nagram_folders(),
+		u"folders/only-nagram-folders"_q,
+		{ u"nagram"_q, u"hide"_q });
+	builder.addButton({
+		.id = u"folders/copy-telegram"_q,
+		.title = tr::lng_nagram_copy_telegram_folders(),
+		.st = &st::settingsButtonNoIcon,
+		.onClick = crl::guard(controller, [=] {
+			const auto count = Nagram::Chats::CopyTelegramFolders(session);
+			controller->showToast(count > 0
+				? tr::lng_nagram_folders_copied(tr::now)
+				: tr::lng_nagram_folders_nothing_to_copy(tr::now));
+		}),
+		.keywords = { u"copy"_q, u"telegram"_q, u"nagram"_q },
+	});
+	builder.addSkip();
+}
+
 class Folders : public Section<Folders> {
 public:
 	Folders(
@@ -1272,6 +1393,7 @@ void Folders::setupContent() {
 		});
 
 		BuildTopContent(builder, std::move(showFinishedDup));
+		BuildLocalFoldersSection(builder, controller);
 		BuildFoldersListSection(builder, state.get());
 		BuildTagsSection(builder, state.get());
 		BuildViewSection(builder);

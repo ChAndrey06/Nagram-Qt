@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "api/api_chat_filters_remove_manager.h"
+#include "nagram/chats/local_folders.h"
 
 #include "api/api_chat_filters.h"
 #include "apiwrap.h"
@@ -33,6 +34,9 @@ void RemoveChatFilter(
 		MTP_flags(MTPDupdateDialogFilter::Flag(0)),
 		MTP_int(filterId),
 		MTPDialogFilter()));
+	if (Nagram::Chats::IsLocalFolder(filterId)) {
+		return;
+	}
 	if (leave.empty()) {
 		api->request(MTPmessages_UpdateDialogFilter(
 			MTP_flags(MTPmessages_UpdateDialogFilter::Flag(0)),
@@ -85,6 +89,10 @@ void RemoveComplexChatFilter::request(
 	const auto simple = [=] {
 		confirm([=] { RemoveChatFilter(session, id, {}); });
 	};
+	if (Nagram::Chats::IsLocalFolder(id)) {
+		simple();
+		return;
+	}
 	const auto suggestRemoving = Api::ExtractSuggestRemoving(filter);
 	if (suggestRemoving.empty()) {
 		simple();

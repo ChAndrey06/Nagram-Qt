@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "nagram/interface/settings_pane.h"
 #include "nagram/chats/sort.h"
 #include "nagram/chats/recent_chats.h"
+#include "nagram/chats/last_chats.h"
 #include "nagram/chats/reading_position.h"
 #include "nagram/chats/folders.h"
 #include "nagram/privacy/protection.h"
@@ -1797,6 +1798,7 @@ SessionController::SessionController(
 	init();
 	if (_isPrimary) Nagram::Chats::WatchSorting(session, lifetime());
 	Nagram::Chats::WatchRecentChats(this);
+	Nagram::LastChats::Watch(this);
 	Nagram::Chats::WatchReadingPositions(this);
 	Nagram::Chats::WatchFolders(this);
 	Nagram::Privacy::WatchRestrictions(this);

@@ -199,6 +199,7 @@ int ChatsFiltersTabs::calculateLockedFromX() const {
 }
 
 void ChatsFiltersTabs::setLockedFrom(int index) {
+	_lockedSections.clear();
 	_lockedFrom = index;
 	_lockedFromX = calculateLockedFromX();
 	if (!index) {
@@ -209,6 +210,37 @@ void ChatsFiltersTabs::setLockedFrom(int index) {
 	) | rpl::on_next([this] {
 		_lockCache.emplace(Ui::SideBarLockIcon(_st.labelFg));
 	});
+}
+
+bool ChatsFiltersTabs::sectionLocked(int index) const {
+	if (!_lockedSections.empty()) {
+		return index >= 0
+			&& index < int(_lockedSections.size())
+			&& _lockedSections[index];
+	}
+	return _lockedFrom && (index >= _lockedFrom);
+}
+
+void ChatsFiltersTabs::setLockedSections(std::vector<bool> locked) {
+	_lockedSections = std::move(locked);
+	_lockedFrom = 0;
+	_lockedFromX = std::numeric_limits<int>::max();
+	auto any = false;
+	for (const auto flag : _lockedSections) {
+		if (flag) {
+			any = true;
+			break;
+		}
+	}
+	if (!any) {
+		_paletteLifetime.destroy();
+	} else {
+		_paletteLifetime = style::PaletteChanged(
+		) | rpl::on_next([this] {
+			_lockCache.emplace(Ui::SideBarLockIcon(_st.labelFg));
+		});
+	}
+	update();
 }
 
 QImage ChatsFiltersTabs::cacheUnreadCount(int count, bool muted) const {
@@ -287,7 +319,7 @@ void ChatsFiltersTabs::paintEvent(QPaintEvent *e) {
 			section.contentWidth,
 			fontHeight);
 		if (rect.intersects(clip)) {
-			const auto locked = (_lockedFrom && (index >= _lockedFrom));
+			const auto locked = sectionLocked(index);
 			if (locked) {
 				constexpr auto kPremiumLockedOpacity = 0.6;
 				p.setOpacity(kPremiumLockedOpacity);
@@ -385,7 +417,21 @@ void ChatsFiltersTabs::paintEvent(QPaintEvent *e) {
 void ChatsFiltersTabs::mousePressEvent(QMouseEvent *e) {
 	const auto mouseButton = e->button();
 	if (mouseButton == Qt::MouseButton::LeftButton) {
-		_lockedPressed = (e->pos().x() >= _lockedFromX);
+		auto left = 0;
+		auto index = 0;
+		auto lockedHit = false;
+		const auto x = e->pos().x();
+		enumerateSections([&](const Section &section) {
+			const auto right = section.left + section.width;
+			if (x >= left && x < right) {
+				lockedHit = sectionLocked(index);
+				return false;
+			}
+			left = right;
+			++index;
+			return true;
+		});
+		_lockedPressed = lockedHit;
 		if (_lockedPressed) {
 			Ui::RpWidget::mousePressEvent(e);
 		} else {
@@ -428,21 +474,23 @@ void ChatsFiltersTabs::mouseReleaseEvent(QMouseEvent *e) {
 
 void ChatsFiltersTabs::contextMenuEvent(QContextMenuEvent *e) {
 	const auto pos = e->pos();
-	if (pos.x() >= _lockedFromX) {
-		return;
-	}
 	auto left = 0;
 	auto index = 0;
 	enumerateSections([&](const Section &section) {
 		const auto currentRight = section.left + section.width;
 		if (pos.x() > left && pos.x() < currentRight) {
+			if (sectionLocked(index)) {
+				index = -1;
+			}
 			return false;
 		}
 		left = currentRight;
 		index++;
 		return true;
 	});
-	_contextMenuRequested.fire_copy(index);
+	if (index >= 0) {
+		_contextMenuRequested.fire_copy(index);
+	}
 }
 
 rpl::producer<int> ChatsFiltersTabs::contextMenuRequested() const {

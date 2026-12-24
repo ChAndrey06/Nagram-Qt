@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "nagram/chats/managed_folders.h"
 #include "nagram/chats/recent_chats.h"
 #include "nagram/chats/options.h"
+#include "nagram/chats/local_folders.h"
 #include "nagram/core/options.h"
 #include "data/data_premium_limits.h"
 
@@ -41,6 +42,107 @@ constexpr auto kLoadExceptionsPerRequest = 100;
 	const auto appConfig = &owner->session().appConfig();
 	return appConfig->get<int>(u"chatlist_update_period"_q, 3600)
 		* crl::time(1000);
+}
+
+[[nodiscard]] std::vector<ChatFilter> MergeLocalFolders(
+		not_null<Session*> owner,
+		const std::vector<ChatFilter> &remote) {
+	const auto onlyLocal = Nagram::Chats::OnlyLocalFolders();
+	auto remoteIds = base::flat_set<FilterId>();
+	auto telegramRemote = std::vector<ChatFilter>();
+	auto defaultFilter = std::optional<ChatFilter>();
+	for (const auto &filter : remote) {
+		if (onlyLocal && filter.id() == 0) {
+			if (!defaultFilter) {
+				defaultFilter = filter;
+			}
+		} else {
+			remoteIds.emplace(filter.id());
+			telegramRemote.push_back(filter);
+		}
+	}
+	auto locals = std::vector<ChatFilter>();
+	auto localIds = base::flat_set<FilterId>();
+	auto snapshot = Nagram::Chats::LoadStoredSnapshot(&owner->session());
+	if (snapshot) {
+		for (const auto &local : snapshot->StoredFilters()) {
+			const auto id = FilterId(local.id);
+			if (remoteIds.contains(id) || localIds.contains(id)) {
+				continue;
+			}
+			localIds.emplace(id);
+			locals.push_back(Nagram::Chats::ToDataFilter(
+				&owner->session(),
+				local));
+		}
+	}
+	auto result = std::vector<ChatFilter>();
+	const auto order = snapshot ? snapshot->Order() : QVector<qint32>();
+	if (!order.isEmpty() && (!remote.empty() || !locals.empty())) {
+		enum class SlotKind {
+			Remote,
+			Local,
+			Default,
+		};
+		struct Slot {
+			SlotKind kind = SlotKind::Remote;
+			FilterId localId = 0;
+		};
+		auto layout = std::vector<Slot>();
+		auto seen = base::flat_set<FilterId>();
+		for (const auto id : order) {
+			const auto filterId = FilterId(id);
+			if (!seen.emplace(filterId).second) {
+				continue;
+			} else if (onlyLocal && filterId == 0) {
+				layout.push_back({ SlotKind::Default, 0 });
+			} else if (localIds.contains(filterId)) {
+				layout.push_back({ SlotKind::Local, filterId });
+			} else if (remoteIds.contains(filterId)) {
+				layout.push_back({ SlotKind::Remote, 0 });
+			}
+		}
+		auto nextRemote = size_t(0);
+		auto emittedLocals = base::flat_set<FilterId>();
+		auto emittedDefault = false;
+		result.reserve(remote.size() + locals.size());
+		for (const auto &slot : layout) {
+			if (slot.kind == SlotKind::Remote) {
+				if (nextRemote < telegramRemote.size()) {
+					result.push_back(telegramRemote[nextRemote++]);
+				}
+			} else if (slot.kind == SlotKind::Default) {
+				result.push_back(defaultFilter.value_or(ChatFilter()));
+				emittedDefault = true;
+			} else {
+				for (const auto &local : locals) {
+					if (local.id() == slot.localId) {
+						result.push_back(local);
+						emittedLocals.emplace(local.id());
+						break;
+					}
+				}
+			}
+		}
+		while (nextRemote < telegramRemote.size()) {
+			result.push_back(telegramRemote[nextRemote++]);
+		}
+		for (const auto &local : locals) {
+			if (!emittedLocals.contains(local.id())) {
+				result.push_back(local);
+			}
+		}
+		if (onlyLocal && !emittedDefault && defaultFilter) {
+			result.insert(result.begin(), *defaultFilter);
+		}
+	} else {
+		result = remote;
+		result.insert(result.end(), locals.begin(), locals.end());
+	}
+	if (!ranges::contains(result, FilterId(0), &ChatFilter::id)) {
+		result.insert(result.begin(), ChatFilter());
+	}
+	return result;
 }
 
 } // namespace
@@ -403,7 +505,10 @@ ChatFilters::ChatFilters(not_null<Session*> owner)
 : _owner(owner)
 , _moreChatsTimer([=] { checkLoadMoreChatsLists(); }) {
 	_list.emplace_back();
-	crl::on_main(&owner->session(), [=] { load(); });
+	crl::on_main(&owner->session(), [=] {
+		refreshLocalFolders();
+		load();
+	});
 }
 
 ChatFilters::~ChatFilters() = default;
@@ -427,6 +532,7 @@ not_null<Dialogs::MainList*> ChatFilters::chatsList(FilterId filterId) {
 void ChatFilters::clear() {
 	_chatsLists.clear();
 	_list.clear();
+	_remoteList.clear();
 }
 
 void ChatFilters::setPreloaded(
@@ -501,10 +607,16 @@ void ChatFilters::requestToggleTags(bool value, Fn<void()> fail) {
 }
 
 void ChatFilters::received(const QVector<MTPDialogFilter> &list) {
+	auto remote = std::vector<ChatFilter>();
+	remote.reserve(list.size());
+	for (const auto &filter : list) {
+		remote.push_back(ChatFilter::FromTL(filter, _owner));
+	}
+	_remoteList = std::move(remote);
+	auto desired = MergeLocalFolders(_owner, _remoteList);
 	auto position = 0;
 	auto changed = false;
-	for (const auto &filter : list) {
-		auto parsed = ChatFilter::FromTL(filter, _owner);
+	for (auto &parsed : desired) {
 		const auto b = begin(_list) + position;
 		const auto e = end(_list);
 		const auto i = ranges::find(b, e, parsed.id(), &ChatFilter::id);
@@ -536,12 +648,56 @@ void ChatFilters::received(const QVector<MTPDialogFilter> &list) {
 	}
 }
 
+void ChatFilters::refreshLocalFolders() {
+	auto desired = MergeLocalFolders(_owner, _remoteList);
+	auto position = 0;
+	auto changed = false;
+	for (auto &parsed : desired) {
+		const auto b = begin(_list) + position;
+		const auto e = end(_list);
+		const auto i = ranges::find(b, e, parsed.id(), &ChatFilter::id);
+		if (i == e) {
+			applyInsert(std::move(parsed), position);
+			changed = true;
+		} else if (i == b) {
+			if (applyChange(*b, std::move(parsed))) {
+				changed = true;
+			}
+		} else {
+			std::swap(*i, *b);
+			applyChange(*b, std::move(parsed));
+			changed = true;
+		}
+		++position;
+	}
+	while (position < _list.size()) {
+		applyRemove(position);
+		changed = true;
+	}
+	if (!ranges::contains(begin(_list), end(_list), 0, &ChatFilter::id)) {
+		_list.insert(begin(_list), ChatFilter());
+		changed = true;
+	}
+	if (changed || _loaded) {
+		_listChanged.fire({});
+	}
+}
+
 void ChatFilters::apply(const MTPUpdate &update) {
 	update.match([&](const MTPDupdateDialogFilter &data) {
+		const auto id = FilterId(data.vid().v);
+		if (Nagram::Chats::IsLocalFolder(id)) {
+			if (const auto filter = data.vfilter()) {
+				set(ChatFilter::FromTL(*filter, _owner));
+			} else {
+				remove(id);
+			}
+			return;
+		}
 		if (const auto filter = data.vfilter()) {
 			set(ChatFilter::FromTL(*filter, _owner));
 		} else {
-			remove(data.vid().v);
+			remove(id);
 		}
 	}, [&](const MTPDupdateDialogFilters &data) {
 		load(true);
@@ -597,6 +753,9 @@ void ChatFilters::edit(
 		FilterId id,
 		const QString &url,
 		const QString &title) {
+	if (Nagram::Chats::IsLocalFolder(id)) {
+		return;
+	}
 	auto &links = _chatlistLinks[id];
 	const auto i = ranges::find(links, url, &ChatFilterLink::url);
 	if (i != end(links)) {
@@ -620,6 +779,9 @@ void ChatFilters::edit(
 }
 
 void ChatFilters::destroy(FilterId id, const QString &url) {
+	if (Nagram::Chats::IsLocalFolder(id)) {
+		return;
+	}
 	auto &links = _chatlistLinks[id];
 	const auto i = ranges::find(links, url, &ChatFilterLink::url);
 	if (i != end(links)) {
@@ -648,6 +810,9 @@ rpl::producer<std::vector<ChatFilterLink>> ChatFilters::chatlistLinks(
 }
 
 void ChatFilters::reloadChatlistLinks(FilterId id) {
+	if (Nagram::Chats::IsLocalFolder(id)) {
+		return;
+	}
 	const auto api = &_owner->session().api();
 	api->request(_linksRequestId).cancel();
 	_linksRequestId = api->request(MTPchatlists_GetExportedInvites(
@@ -668,6 +833,24 @@ void ChatFilters::set(ChatFilter filter) {
 	if (!filter.id()) {
 		return;
 	}
+	if (Nagram::Chats::IsLocalFolder(filter.id())) {
+		if (!Nagram::Chats::PersistLocalFilter(
+				&_owner->session(),
+				filter)) {
+			LOG(("Nagram folders: local filter was not saved."));
+			return;
+		}
+	} else {
+		const auto remote = ranges::find(
+			_remoteList,
+			filter.id(),
+			&ChatFilter::id);
+		if (remote == end(_remoteList)) {
+			_remoteList.push_back(filter);
+		} else {
+			*remote = filter;
+		}
+	}
 	const auto i = ranges::find(_list, filter.id(), &ChatFilter::id);
 	if (i == end(_list)) {
 		applyInsert(std::move(filter), _list.size());
@@ -687,6 +870,16 @@ void ChatFilters::applyInsert(ChatFilter filter, int position) {
 }
 
 void ChatFilters::remove(FilterId id) {
+	if (Nagram::Chats::IsLocalFolder(id)) {
+		if (!Nagram::Chats::RemoveLocalFilter(&_owner->session(), id)) {
+			LOG(("Nagram folders: local filter was not removed."));
+			return;
+		}
+	} else {
+		_remoteList.erase(
+			ranges::remove(_remoteList, id, &ChatFilter::id),
+			end(_remoteList));
+	}
 	const auto i = ranges::find(_list, id, &ChatFilter::id);
 	if (i == end(_list)) {
 		return;
@@ -809,8 +1002,37 @@ bool ChatFilters::applyChange(ChatFilter &filter, ChatFilter &&updated) {
 }
 
 bool ChatFilters::applyOrder(const QVector<MTPint> &order) {
-	if (order.size() != _list.size()) {
+	auto remoteOrder = std::vector<FilterId>();
+	remoteOrder.reserve(_remoteList.size());
+	auto seenRemote = base::flat_set<FilterId>();
+	for (const auto &id : order) {
+		if (!ranges::contains(_remoteList, FilterId(id.v), &ChatFilter::id)) {
+			continue;
+		}
+		if (!seenRemote.emplace(id.v).second) {
+			return false;
+		}
+		remoteOrder.push_back(id.v);
+	}
+	if (remoteOrder.size() != _remoteList.size()) {
 		return false;
+	}
+	{
+		auto reordered = std::vector<ChatFilter>();
+		reordered.reserve(_remoteList.size());
+		for (const auto id : remoteOrder) {
+			const auto i = ranges::find(
+				_remoteList,
+				id,
+				&ChatFilter::id);
+			Assert(i != end(_remoteList));
+			reordered.push_back(*i);
+		}
+		_remoteList = std::move(reordered);
+	}
+	if (order.size() != _list.size()) {
+		refreshLocalFolders();
+		return true;
 	} else if (_list.empty()) {
 		return true;
 	}
@@ -884,19 +1106,76 @@ void ChatFilters::saveOrder(
 	if (after) {
 		_saveOrderAfterId = after;
 	}
-	const auto api = &_owner->session().api();
-	api->request(_saveOrderRequestId).cancel();
+	auto full = std::vector<FilterId>();
+	full.reserve(_list.size());
+	auto seen = base::flat_set<FilterId>();
+	for (const auto id : order) {
+		if (ranges::contains(_list, id, &ChatFilter::id)
+			&& seen.emplace(id).second) {
+			full.push_back(id);
+		}
+	}
+	for (const auto &filter : _list) {
+		if (seen.emplace(filter.id()).second) {
+			full.push_back(filter.id());
+		}
+	}
+
+	auto hasLocal = false;
+	for (const auto id : full) {
+		if (Nagram::Chats::IsLocalFolder(id)) {
+			hasLocal = true;
+			break;
+		}
+	}
+	const auto loaded = Nagram::Chats::ReadSnapshot(&_owner->session());
+	const auto snapshotValid = loaded.status
+		!= Nagram::Chats::SnapshotStatus::Invalid;
+	auto snapshot = loaded.snapshot;
+	const auto hasStored = snapshot
+		&& !snapshot->StoredFilters().isEmpty();
+	if (snapshotValid && (hasLocal || hasStored)) {
+		if (!snapshot) {
+			snapshot = Nagram::Ngs::FolderSnapshot::Empty();
+		}
+		auto ids = QVector<qint32>();
+		ids.reserve(int(full.size()));
+		for (const auto id : full) {
+			ids.push_back(id);
+		}
+		snapshot->SetOrder(ids);
+		Nagram::Chats::SaveSnapshot(&_owner->session(), *snapshot);
+	}
 
 	auto ids = QVector<MTPint>();
-	ids.reserve(order.size());
-	for (const auto id : order) {
+	ids.reserve(int(full.size()));
+	for (const auto id : full) {
 		ids.push_back(MTP_int(id));
 	}
 	const auto wrapped = MTP_vector<MTPint>(ids);
-
 	apply(MTP_updateDialogFilterOrder(wrapped));
+
+	if (Nagram::Chats::OnlyLocalFolders()) {
+		return;
+	}
+	auto fullIds = QVector<qint32>();
+	fullIds.reserve(int(full.size()));
+	for (const auto id : full) {
+		fullIds.push_back(id);
+	}
+	auto serverIds = Nagram::Ngs::TelegramFolderOrder(fullIds);
+	auto server = QVector<MTPint>();
+	server.reserve(int(serverIds.size()));
+	for (const auto id : serverIds) {
+		server.push_back(MTP_int(id));
+	}
+	if (server.isEmpty()) {
+		return;
+	}
+	const auto api = &_owner->session().api();
+	api->request(_saveOrderRequestId).cancel();
 	_saveOrderRequestId = api->request(MTPmessages_UpdateDialogFiltersOrder(
-		wrapped
+		MTP_vector<MTPint>(server)
 	)).afterRequest(_saveOrderAfterId).send();
 }
 
@@ -917,10 +1196,10 @@ bool ChatFilters::allChatsHidden() const {
 	if (!Nagram::ForDevice().Get(Nagram::Chats::kHideAllChatsFolder)) {
 		return false;
 	}
-	const auto limit = 1 + PremiumLimits(&_owner->session())
-		.dialogFiltersCurrent();
-	for (auto i = 0; i < std::min(int(_list.size()), limit); ++i) {
-		if (_list[i].id()) {
+	const auto onlyLocal = Nagram::Chats::OnlyLocalFolders();
+	for (const auto &filter : _list) {
+		const auto id = filter.id();
+		if (id && (!onlyLocal || Nagram::Chats::IsLocalFolder(id))) {
 			return true;
 		}
 	}
@@ -929,12 +1208,26 @@ bool ChatFilters::allChatsHidden() const {
 
 std::vector<ChatFilter> ChatFilters::displayList() const {
 	const auto hidden = allChatsHidden();
-	return _list | ranges::views::filter([=](const ChatFilter &filter) {
+	const auto onlyLocal = Nagram::Chats::OnlyLocalFolders();
+	auto result = _list | ranges::views::filter([=](const ChatFilter &filter) {
+		if (filter.id()
+			&& onlyLocal
+			&& !Nagram::Chats::IsLocalFolder(filter.id())) {
+			return false;
+		}
 		return !hidden || filter.id();
 	}) | ranges::to_vector;
+	if (result.empty()) {
+		const auto all = ranges::find(_list, FilterId(0), &ChatFilter::id);
+		result.push_back((all != end(_list)) ? *all : ChatFilter());
+	}
+	return result;
 }
 
 int ChatFilters::displayLimit() const {
+	if (Nagram::Chats::OnlyLocalFolders()) {
+		return int(displayList().size());
+	}
 	const auto limit = 1 + PremiumLimits(&_owner->session())
 		.dialogFiltersCurrent();
 	const auto all = ranges::find(_list, FilterId(0), &ChatFilter::id);
@@ -943,16 +1236,38 @@ int ChatFilters::displayLimit() const {
 }
 
 void ChatFilters::saveDisplayOrder(const std::vector<FilterId> &order) {
-	if (!allChatsHidden()) {
+	if (!allChatsHidden() && !Nagram::Chats::OnlyLocalFolders()) {
 		saveOrder(order);
 		return;
 	}
-	Expects(order.size() == displayList().size());
-	auto full = std::vector<FilterId>();
-	full.reserve(_list.size());
-	auto i = 0;
+	const auto visible = displayList();
+	Expects(order.size() == visible.size());
+	auto fullIds = QVector<qint32>();
+	auto visibleIds = QVector<qint32>();
+	auto newVisibleOrder = QVector<qint32>();
+	fullIds.reserve(int(_list.size()));
+	visibleIds.reserve(int(visible.size()));
+	newVisibleOrder.reserve(int(order.size()));
 	for (const auto &filter : _list) {
-		full.push_back(filter.id() ? order[i++] : FilterId(0));
+		fullIds.push_back(filter.id());
+	}
+	for (const auto &filter : visible) {
+		visibleIds.push_back(filter.id());
+	}
+	for (const auto id : order) {
+		newVisibleOrder.push_back(id);
+	}
+	const auto reordered = Nagram::Ngs::ReorderDisplayFolders(
+		fullIds,
+		visibleIds,
+		newVisibleOrder);
+	if (!reordered) {
+		return;
+	}
+	auto full = std::vector<FilterId>();
+	full.reserve(size_t(reordered->size()));
+	for (const auto id : *reordered) {
+		full.push_back(FilterId(id));
 	}
 	saveOrder(full);
 }
@@ -1137,7 +1452,7 @@ const std::vector<not_null<PeerData*>> &ChatFilters::moreChats(
 }
 
 void ChatFilters::moreChatsHide(FilterId id, bool localOnly) {
-	if (!localOnly) {
+	if (!localOnly && !Nagram::Chats::IsLocalFolder(id)) {
 		const auto api = &_owner->session().api();
 		api->request(MTPchatlists_HideChatlistUpdates(
 			MTP_inputChatlistDialogFilter(MTP_int(id))
@@ -1158,6 +1473,9 @@ void ChatFilters::moreChatsHide(FilterId id, bool localOnly) {
 void ChatFilters::loadMoreChatsList(FilterId id) {
 	Expects(id != 0);
 
+	if (Nagram::Chats::IsLocalFolder(id)) {
+		return;
+	}
 	const auto i = ranges::find(_list, id, &ChatFilter::id);
 	if (i == end(_list) || !i->chatlist()) {
 		return;

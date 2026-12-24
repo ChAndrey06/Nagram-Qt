@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "api/api_chat_filters.h"
 
+#include "nagram/chats/local_folders.h"
 #include "api/api_text_entities.h"
 #include "apiwrap.h"
 #include "base/event_filter.h"
@@ -341,6 +342,10 @@ void ImportInvite(
 	Expects(!peers.empty());
 
 	const auto peer = peers.front();
+	if (slug.isEmpty() && Nagram::Chats::IsLocalFolder(filterId)) {
+		fail(tr::lng_filters_link_cant(tr::now));
+		return;
+	}
 	const auto api = &peer->session().api();
 	const auto callback = [=](const MTPUpdates &result) {
 		api->applyUpdates(result);
@@ -756,6 +761,10 @@ void ProcessFilterInvite(
 		return;
 	}
 	const auto fullyAdded = (peers.empty() && filterId);
+	if (Nagram::Chats::IsLocalFolder(filterId)) {
+		strong->showToast(tr::lng_filters_link_cant(tr::now));
+		return;
+	}
 	auto controller = std::make_unique<ToggleChatsController>(
 		strong,
 		ToggleAction::Adding,
@@ -875,6 +884,9 @@ void SaveNewFilterPinned(
 	const auto &order = session->data().pinnedChatsOrder(filterId);
 	auto &filters = session->data().chatsFilters();
 	const auto &filter = filters.applyUpdatedPinned(filterId, order);
+	if (Nagram::Chats::IsLocalFolder(filterId)) {
+		return;
+	}
 	session->api().request(MTPmessages_UpdateDialogFilter(
 		MTP_flags(MTPmessages_UpdateDialogFilter::Flag::f_filter),
 		MTP_int(filterId),

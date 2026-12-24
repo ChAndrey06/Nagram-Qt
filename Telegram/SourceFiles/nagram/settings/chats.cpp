@@ -8,6 +8,7 @@
 #include "nagram/chats/sort.h"
 #include "nagram/core/options.h"
 #include "nagram/settings/home.h"
+#include "nagram/settings/last_chats.h"
 #include "nagram/settings/restart.h"
 #include "nagram/settings/slider_box.h"
 #include "data/data_chat_filters.h"
@@ -205,6 +206,12 @@ const auto kMeta = BuildHelper({
 		tr::lng_nagram_hide_stories(),
 		u"nagram/chats/hide-stories"_q,
 		{ u"stories"_q });
+	builder.addSubsectionTitle({
+		.id = u"nagram/chats/last-chats"_q,
+		.title = tr::lng_nagram_last_chats(),
+		.keywords = { u"recent"_q, u"last"_q, u"panel"_q, u"strip"_q },
+	});
+	AddLastChatsSettings(builder);
 	builder.addButton({
 		.id = u"nagram/chats/cleanup"_q,
 		.title = tr::lng_nagram_cleanup(),

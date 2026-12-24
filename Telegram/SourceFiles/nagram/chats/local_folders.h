@@ -12,7 +12,7 @@
 #include <optional>
 
 namespace Data {
-struct ChatFilter;
+class ChatFilter;
 } // namespace Data
 
 namespace Main {

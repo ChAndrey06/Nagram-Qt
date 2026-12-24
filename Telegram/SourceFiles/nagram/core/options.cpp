@@ -3,6 +3,7 @@
 #include "nagram/interface/options.h"
 #include "nagram/chats/options.h"
 #include "nagram/chats/local_pins_model.h"
+#include "nagram/chats/local_folders.h"
 #include "nagram/compose/options.h"
 #include "nagram/media/options.h"
 #include "nagram/media/backend_options.h"
@@ -23,6 +24,7 @@
 #include "nagram/network/options.h"
 #include "nagram/snapshot/snapshot.h"
 #include "nagram/sync/model.h"
+#include "nagram/ngs_sync/service.h"
 #include "nagram/core/diagnostics.h"
 
 #include "core/application.h"
@@ -102,6 +104,7 @@ const Registry &RegisteredOptions() {
 	static const auto registry = [] {
 		auto result = Registry();
 		Chats::RegisterOptions(result);
+		Chats::RegisterLocalFolderOptions(result);
 		Chats::RegisterLocalPinOptions(result);
 		Interface::RegisterOptions(result);
 		Compose::RegisterOptions(result);
@@ -125,6 +128,7 @@ const Registry &RegisteredOptions() {
 		SendTranslation::RegisterOptions(result);
 		RegisterDiagnosticsOptions(result);
 		Sync::RegisterOptions(result);
+		NgsSync::RegisterOptions(result);
 		return result;
 	}();
 	return registry;

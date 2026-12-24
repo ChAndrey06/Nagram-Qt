@@ -18,6 +18,7 @@
 
 #include <iostream>
 #include <map>
+#include <tuple>
 #include <stdexcept>
 #include <string>
 
@@ -202,6 +203,29 @@ void TestOptions() {
 			&& prefs.values.size() == 1,
 			"message ID migration keeps a chosen place");
 	}
+	{
+		const auto option = Option<QByteArray>{
+			"nagram.testReadState", Scope::Account, QByteArray(),
+			Category::Chats, "lng_nagram_test_read_state", 0,
+			[](const QByteArray &value) { return value == "ok"; } };
+		auto prefs = MemoryPrefs();
+		auto options = Options(prefs, Scope::Account);
+		auto [state, value] = options.Read(option);
+		Require(state == Options::ReadState::Absent
+			&& value.isEmpty(), "absent option state");
+		prefs.values["nagram.testReadState"] = "ok";
+		std::tie(state, value) = options.Read(option);
+		Require(state == Options::ReadState::Valid && value == "ok",
+			"valid option state");
+		prefs.values["nagram.testReadState"] = "corrupt";
+		std::tie(state, value) = options.Read(option);
+		Require(state == Options::ReadState::Invalid
+			&& value.isEmpty()
+			&& options.Raw(option) == "corrupt",
+			"invalid option state collapsed to absent");
+		Require(options.Get(option).isEmpty(),
+			"invalid option fallback changed");
+	}
 	Require(messages.HasFlag(Messages::kSecondsInMessages.key,
 		Flag::RefreshMessageView), "message refresh option missing");
 	Require(!messages.HasFlag(Messages::kHideReactionMenu.key,
@@ -210,7 +234,18 @@ void TestOptions() {
 		"unknown refresh option");
 	auto chats = Registry();
 	Chats::RegisterOptions(chats);
-	Require(chats.All().size() == 36, "chat option count");
+	Require(chats.All().size() == 47, "chat option count");
+	Require(Chats::ValidLastChats(QString())
+		&& Chats::ValidLastChats(QString::fromLatin1("1,2,3"))
+		&& !Chats::ValidLastChats(QString::fromLatin1("1,,2"))
+		&& !Chats::ValidLastChats(QString::fromLatin1("1,x"))
+		&& Chats::kLastChats.scope == Scope::Account
+		&& Chats::kLastChatsList.scope == Scope::Account
+		&& Chats::kLastChatsList.fallback.isEmpty()
+		&& chats.HasFlag(Chats::kLastChatsList.key, Flag::Hidden)
+		&& !chats.HasFlag(Chats::kLastChatsList.key, Flag::Exportable)
+		&& chats.HasFlag(Chats::kLastChatsPinned.key, Flag::Hidden),
+		"last chats options");
 	Require(Chats::ValidReadingPositions(QString::fromLatin1("5:10,7:1"))
 		&& !Chats::ValidReadingPositions(QString::fromLatin1("5:0"))
 		&& !Chats::ValidReadingPositions(QString::fromLatin1("5"))

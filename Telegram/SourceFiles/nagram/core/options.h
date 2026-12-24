@@ -15,6 +15,7 @@
 #include <span>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace Core {
@@ -206,8 +207,14 @@ public:
 	explicit Options(RawPrefs &prefs, Scope scope = Scope::Device)
 	: _prefs(prefs), _scope(scope) { }
 
+	enum class ReadState {
+		Absent,
+		Valid,
+		Invalid,
+	};
+
 	template <typename Type>
-	[[nodiscard]] Type Get(const Option<Type> &option) {
+	[[nodiscard]] std::pair<ReadState, Type> Read(const Option<Type> &option) {
 		Expects(option.scope == _scope);
 		static_assert(std::is_same_v<Type, bool>
 			|| std::is_same_v<Type, int>
@@ -216,7 +223,7 @@ public:
 		const auto raw = _prefs.read(option.key);
 		if (raw.isEmpty()) {
 			_invalidKeys.erase(option.key);
-			return option.fallback;
+			return { ReadState::Absent, option.fallback };
 		}
 		auto value = std::optional<Type>();
 		if constexpr (std::is_same_v<Type, bool>) {
@@ -245,10 +252,21 @@ public:
 			if (_invalidKeys.insert(option.key).second) {
 				_readErrors.fire_copy(option.key);
 			}
-			return option.fallback;
+			return { ReadState::Invalid, option.fallback };
 		}
 		_invalidKeys.erase(option.key);
-		return *value;
+		return { ReadState::Valid, *value };
+	}
+
+	template <typename Type>
+	[[nodiscard]] Type Get(const Option<Type> &option) {
+		return Read(option).second;
+	}
+
+	template <typename Type>
+	[[nodiscard]] QByteArray Raw(const Option<Type> &option) {
+		Expects(option.scope == _scope);
+		return _prefs.read(option.key);
 	}
 
 	template <typename Type>

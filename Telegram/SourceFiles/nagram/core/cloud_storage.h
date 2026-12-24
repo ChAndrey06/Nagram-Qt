@@ -1,6 +1,7 @@
 #pragma once
 
 #include "base/flat_set.h"
+#include "nagram/core/cloud_storage_values.h"
 #include "mtproto/sender.h"
 
 #include <QtCore/QHash>
@@ -29,7 +30,7 @@ public:
 	void keys(Fn<void(QStringList)> done, Fn<void()> fail);
 	void values(
 		const QStringList &keys,
-		Fn<void(QHash<QString, QString>)> done,
+		Fn<void(const CloudStorageValues &)> done,
 		Fn<void()> fail);
 	void save(
 		const QString &key,

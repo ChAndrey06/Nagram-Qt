@@ -6,7 +6,6 @@
 
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
-#include <QtCore/QJsonObject>
 
 namespace Nagram {
 namespace {
@@ -132,21 +131,16 @@ void CloudStorage::keys(Fn<void(QStringList)> done, Fn<void()> fail) {
 
 void CloudStorage::values(
 		const QStringList &keys,
-		Fn<void(QHash<QString, QString>)> done,
+		Fn<void(const CloudStorageValues &)> done,
 		Fn<void()> fail) {
 	invoke(u"getStorageValues"_q, KeysParams(keys), [=](
 			const QByteArray &data) {
-		const auto document = QJsonDocument::fromJson(data);
-		if (!document.isObject()) {
+		auto result = CloudStorageValues();
+		if (!ParseCloudStorageValues(data, keys, result)) {
 			fail();
 			return;
 		}
-		const auto object = document.object();
-		auto result = QHash<QString, QString>();
-		for (const auto &key : keys) {
-			result.insert(key, object.value(key).toString());
-		}
-		done(std::move(result));
+		done(result);
 	}, fail);
 }
 

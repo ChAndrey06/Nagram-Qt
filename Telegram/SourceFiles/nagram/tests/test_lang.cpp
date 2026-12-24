@@ -21,6 +21,7 @@ void TestPrivacy();
 void TestP3Misc();
 void TestLocalLists();
 void TestSync();
+void TestNgs();
 void TestNetwork();
 void TestMedia();
 void TestExport();
@@ -186,6 +187,7 @@ int main() {
 		TestPrivacy();
 		TestP3Misc();
 		TestLocalLists();
+		TestNgs();
 		TestNetwork();
 		TestMedia();
 		TestSync();
@@ -223,6 +225,29 @@ int main() {
 		for (const auto &locale : { "zh-hans", "zh-hant" }) {
 			const auto path = root + "/nagram/" + locale + ".strings";
 			CheckTranslation(english, path);
+		}
+		{
+			const auto path = root + "/nagram/ru.strings";
+			const auto russian = ReadStrings(path, true);
+			for (const auto &[key, value] : russian) {
+				const auto found = english.find(key);
+				if (found == english.end()) {
+					throw std::runtime_error(
+						path + ": unknown key " + key);
+				}
+				if (Placeholders(found->second) != Placeholders(value)) {
+					throw std::runtime_error(
+						path + ": placeholder mismatch for " + key);
+				}
+				if (LooksDoubleEncoded(value)) {
+					throw std::runtime_error(
+						path + ": double-encoded text in " + key);
+				}
+			}
+			if (!russian.contains("lng_nagram_last_chats")) {
+				throw std::runtime_error(
+					path + ": recent chats bar translation missing");
+			}
 		}
 		for (const auto id : Nagram::Interface::kAppIconIds) {
 			const auto name = QString::fromUtf16(id).toStdString();

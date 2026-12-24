@@ -99,6 +99,16 @@ const Translations &Traditional() {
 	return traditional ? *traditional : empty;
 }
 
+const Translations &Russian() {
+	static const auto empty = Translations();
+	static auto russian = std::optional<Translations>();
+	const auto path = u":/langs/nagram/ru.strings"_q;
+	if (!russian && QFile::exists(path)) {
+		russian = Load(path);
+	}
+	return russian ? *russian : empty;
+}
+
 const Translations &Defaults(const QString &language) {
 	static const auto empty = Translations();
 	auto parts = language.toLower().replace(u'_', u'-').split(u'-');
@@ -106,6 +116,9 @@ const Translations &Defaults(const QString &language) {
 		parts[1][0] = parts[1][0].toUpper();
 	}
 	const auto locale = QLocale(parts.join(u'-'));
+	if (locale.language() == QLocale::Russian) {
+		return Russian();
+	}
 	if (locale.language() != QLocale::Chinese) {
 		return empty;
 	}

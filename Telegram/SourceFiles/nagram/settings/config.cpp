@@ -6,6 +6,7 @@
 #include "nagram/core/version.h"
 #include "nagram/settings/chats.h"
 #include "nagram/settings/cloud_sync.h"
+#include "nagram/settings/ngs_sync.h"
 #include "nagram/settings/compose.h"
 #include "nagram/settings/home.h"
 #include "nagram/settings/interface.h"
@@ -350,6 +351,43 @@ const auto kMeta = BuildHelper({
 		}, automatic->lifetime());
 	}
 	builder.addDividerText(tr::lng_nagram_sync_auto_about());
+	builder.addSubsectionTitle({
+		.id = u"nagram/config/ngs-sync"_q,
+		.title = tr::lng_nagram_ngs_sync_title(),
+		.keywords = { u"android"_q, u"ngs1"_q, u"folders"_q, u"sync"_q },
+	});
+	builder.addButton({
+		.id = u"nagram/config/ngs-destination"_q,
+		.title = tr::lng_nagram_ngs_sync_destination(),
+		.st = &st::settingsButtonNoIcon,
+		.label = NgsSyncDestinationLabel(session),
+		.onClick = [=] { ChooseNgsSyncDestination(controller); },
+		.keywords = { u"android"_q, u"destination"_q, u"saved"_q, u"channel"_q },
+	});
+	builder.addButton({
+		.id = u"nagram/config/ngs-password"_q,
+		.title = tr::lng_nagram_ngs_sync_password(),
+		.st = &st::settingsButtonNoIcon,
+		.label = NgsSyncPasswordLabel(session),
+		.onClick = [=] { SetNgsSyncPassword(controller); },
+		.keywords = { u"android"_q, u"password"_q, u"key"_q },
+	});
+	builder.addButton({
+		.id = u"nagram/config/ngs-upload"_q,
+		.title = tr::lng_nagram_ngs_sync_upload(),
+		.st = &st::settingsButtonNoIcon,
+		.onClick = [=] { NgsSyncUpload(controller); },
+		.keywords = { u"android"_q, u"upload"_q, u"backup"_q },
+	});
+	builder.addButton({
+		.id = u"nagram/config/ngs-versions"_q,
+		.title = tr::lng_nagram_ngs_sync_versions(),
+		.st = &st::settingsButtonNoIcon,
+		.label = NgsSyncStatusLabel(session),
+		.onClick = [=] { NgsSyncVersions(controller); },
+		.keywords = { u"android"_q, u"versions"_q, u"apply"_q },
+	});
+	builder.addDividerText(tr::lng_nagram_ngs_sync_about());
 });
 
 const SectionBuildMethod ConfigSection::kBuild = kMeta.build;

@@ -93,8 +93,13 @@ void CloudBackend::listed(const QStringList &keys) {
 
 void CloudBackend::loadManifest() {
 	const auto key = ManifestKey();
-	_storage.values({ key }, [=](const QHash<QString, QString> &values) {
-		if (const auto manifest = ParseManifest(values.value(key))) {
+	_storage.values({ key }, [=](const CloudStorageValues &values) {
+		const auto found = values.constFind(key);
+		const auto manifest = (found != values.constEnd()
+				&& found->state == CloudStorageValue::State::String)
+			? ParseManifest(found->value)
+			: std::nullopt;
+		if (manifest) {
 			loadChunks(*manifest);
 		} else {
 			// Unreadable, so the envelope check reports it as damaged.
@@ -114,10 +119,14 @@ void CloudBackend::loadChunks(Manifest manifest) {
 	for (auto i = 0; i != manifest.count; ++i) {
 		keys.push_back(ChunkKey(manifest.id, i));
 	}
-	_storage.values(keys, [=](const QHash<QString, QString> &values) {
+	_storage.values(keys, [=](const CloudStorageValues &values) {
 		auto chunks = QStringList();
 		for (const auto &key : keys) {
-			chunks.push_back(values.value(key));
+			const auto found = values.constFind(key);
+			chunks.push_back((found != values.constEnd()
+					&& found->state == CloudStorageValue::State::String)
+				? found->value
+				: QString());
 		}
 		fetched({
 			.found = true,

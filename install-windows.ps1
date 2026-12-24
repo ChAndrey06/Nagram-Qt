@@ -1,5 +1,5 @@
 # One-line Windows x64 installer for Nagram Desktop:
-#   irm https://raw.githubusercontent.com/ChAndrey06/Nagram-Qt/main/install-windows.ps1 | iex
+#   irm https://raw.githubusercontent.com/ChAndrey06/Nagram-Qt/local/install-windows.ps1 | iex
 $ErrorActionPreference = 'Stop'
 $repo = 'ChAndrey06/Nagram-Qt'
 $headers = @{ 'User-Agent' = 'nagram-desktop-installer' }

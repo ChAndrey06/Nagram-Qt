@@ -17,7 +17,7 @@ clean mirror and carries the local desktop releases on the `local` branch.
   `curl -fsSL https://raw.githubusercontent.com/ChAndrey06/Nagram-Qt/apt-repo/install.sh | sudo bash`
   then `sudo apt update && sudo apt upgrade`.
 - Windows install:
-  `irm https://raw.githubusercontent.com/ChAndrey06/Nagram-Qt/main/install-windows.ps1 | iex`
+  `irm https://raw.githubusercontent.com/ChAndrey06/Nagram-Qt/local/install-windows.ps1 | iex`
   (the installed app updates through this fork's `updates` feed).
 - Signing keys and API credentials stay outside the repository and in GitHub
   Actions secrets; never commit them.

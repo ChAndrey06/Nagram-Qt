@@ -1,0 +1,169 @@
+name: Windows Install and Update Proof.
+
+on:
+  push:
+    tags:
+      - 'proof-windows-*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  proof:
+    name: Install, run, update and remove Windows x64
+    runs-on: windows-latest
+    steps:
+      - name: Resolve stable and test releases
+        shell: pwsh
+        run: |
+          $headers = @{ 'User-Agent' = 'nagram-proof' }
+          $releases = Invoke-RestMethod 'https://api.github.com/repos/ChAndrey06/Nagram-Qt/releases?per_page=50' -Headers $headers
+          $stable = $releases | Where-Object { -not $_.draft -and -not $_.prerelease } | Select-Object -First 1
+          $test = $releases | Where-Object { -not $_.draft -and $_.prerelease -and $_.tag_name -ne 'updates' } | Select-Object -First 1
+          if (-not $stable) { throw 'No stable release found' }
+          if (-not $test) { throw 'No test prerelease found' }
+          "STABLE_TAG=$($stable.tag_name)" >> $env:GITHUB_ENV
+          "TEST_TAG=$($test.tag_name)" >> $env:GITHUB_ENV
+          Write-Host "stable=$($stable.tag_name) test=$($test.tag_name)"
+
+      - name: Prepare proof directory
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "$env:GITHUB_WORKSPACE\proof" | Out-Null
+
+      - name: Install real release with the public one-line installer
+        shell: pwsh
+        run: |
+          irm https://raw.githubusercontent.com/ChAndrey06/Nagram-Qt/local/install-windows.ps1 | iex
+          $app = Join-Path $env:APPDATA 'Nagram Desktop'
+          $exe = Join-Path $app 'Nagram.exe'
+          if (-not (Test-Path $exe)) { throw "Nagram.exe was not installed at $exe" }
+          "APP_DIR=$app" >> $env:GITHUB_ENV
+          "APP_EXE=$exe" >> $env:GITHUB_ENV
+          $version = $env:STABLE_TAG.TrimStart('v')
+          $zip = Join-Path $env:GITHUB_WORKSPACE "stable.zip"
+          Invoke-WebRequest -Uri "https://github.com/ChAndrey06/Nagram-Qt/releases/download/$($env:STABLE_TAG)/Nagram-$version-windows-x64.zip" -OutFile $zip -UseBasicParsing
+          Expand-Archive -Path $zip -DestinationPath (Join-Path $env:GITHUB_WORKSPACE 'stable-zip') -Force
+          $expected = (Get-FileHash (Join-Path $env:GITHUB_WORKSPACE 'stable-zip\Nagram.exe') -Algorithm SHA256).Hash
+          $actual = (Get-FileHash $exe -Algorithm SHA256).Hash
+          Write-Host "installed exe sha256=$actual"
+          Write-Host "stable zip exe sha256=$expected"
+          if ($actual -ne $expected) { throw 'Installed executable does not match the stable release archive' }
+          (Get-Item $exe).VersionInfo | Format-List FileVersion,ProductVersion
+          "OLD_HASH=$actual" >> $env:GITHUB_ENV
+
+      - name: Start with empty profile and capture before-update screenshot
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class ProofWin32 {
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+            [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+          }
+          "@
+          $work = 'C:\nagram-proof\empty-old'
+          New-Item -ItemType Directory -Force $work | Out-Null
+          $p = Start-Process -FilePath $env:APP_EXE -ArgumentList '-workdir', $work, '-debug' -PassThru
+          Start-Sleep -Seconds 30
+          $p.Refresh()
+          if ($p.HasExited) { throw "Nagram exited before screenshot: $($p.ExitCode)" }
+          if ($p.MainWindowHandle -ne [IntPtr]::Zero) {
+            [ProofWin32]::ShowWindow($p.MainWindowHandle, 5) | Out-Null
+            [ProofWin32]::SetForegroundWindow($p.MainWindowHandle) | Out-Null
+          }
+          Start-Sleep -Seconds 3
+          $bounds = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($bounds.Left, $bounds.Top, 0, 0, $bounds.Size)
+          $bmp.Save("$env:GITHUB_WORKSPACE\proof\01-before-update.png")
+          $g.Dispose(); $bmp.Dispose()
+          Write-Host "Window title: $($p.MainWindowTitle)"
+          Get-Content (Join-Path $work 'log.txt') -TotalCount 8 | Write-Host
+          Get-Process Nagram -ErrorAction SilentlyContinue | Stop-Process -Force
+          Copy-Item (Join-Path $work 'log.txt') "$env:GITHUB_WORKSPACE\proof\before-update-log.txt"
+          Start-Sleep -Seconds 3
+
+      - name: Install newer update package from our feed
+        shell: pwsh
+        run: |
+          $headers = @{ 'User-Agent' = 'nagram-proof' }
+          $feed = Invoke-RestMethod 'https://github.com/ChAndrey06/Nagram-Qt/releases/download/updates/nagram-updates.json' -Headers $headers
+          $entries = @($feed.win64.stable, $feed.win64.beta) | Where-Object { $_ }
+          if (-not $entries) { throw 'No win64 entry in nagram-updates.json' }
+          $entry = $entries | Sort-Object { [int64]$_.released } -Descending | Select-Object -First 1
+          Write-Host "feed entry: $($entry | ConvertTo-Json -Compress)"
+          $url = 'https://github.com/ChAndrey06/Nagram-Qt/releases/download' + $entry.link
+          Write-Host "package url: $url"
+          $work = 'C:\nagram-proof\update-work'
+          New-Item -ItemType Directory -Force (Join-Path $work 'tupdates') | Out-Null
+          Invoke-WebRequest -Uri $url -OutFile (Join-Path $work 'tupdates\ready-package') -UseBasicParsing
+          $p = Start-Process -FilePath $env:APP_EXE -ArgumentList '-workdir', $work, '-debug' -PassThru
+          Start-Sleep -Seconds 45
+          Get-Process Nagram,Updater -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "running: $($_.ProcessName) $($_.Id)" }
+          Get-Process Nagram,Updater -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 5
+          $hash = (Get-FileHash $env:APP_EXE -Algorithm SHA256).Hash
+          Write-Host "updated exe sha256=$hash"
+          (Get-Item $env:APP_EXE).VersionInfo | Format-List FileVersion,ProductVersion
+          "NEW_HASH=$hash" >> $env:GITHUB_ENV
+          if (Test-Path (Join-Path $work 'log.txt')) { Copy-Item (Join-Path $work 'log.txt') "$env:GITHUB_WORKSPACE\proof\update-log.txt" }
+
+      - name: Verify updated executable and capture after-update screenshot
+        shell: pwsh
+        run: |
+          $newVersion = $env:TEST_TAG.TrimStart('v')
+          $zip = Join-Path $env:GITHUB_WORKSPACE 'test.zip'
+          Invoke-WebRequest -Uri "https://github.com/ChAndrey06/Nagram-Qt/releases/download/$($env:TEST_TAG)/Nagram-$newVersion-windows-x64.zip" -OutFile $zip -UseBasicParsing
+          Expand-Archive -Path $zip -DestinationPath (Join-Path $env:GITHUB_WORKSPACE 'test-zip') -Force
+          $expected = (Get-FileHash (Join-Path $env:GITHUB_WORKSPACE 'test-zip\Nagram.exe') -Algorithm SHA256).Hash
+          Write-Host "test zip exe sha256=$expected"
+          Write-Host "installed old=$env:OLD_HASH new=$env:NEW_HASH"
+          if ($env:NEW_HASH -ne $expected) { throw 'The installed executable was not replaced by the newer release binary' }
+          if ($env:NEW_HASH -eq $env:OLD_HASH) { throw 'The version did not change after update' }
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          $work = 'C:\nagram-proof\empty-new'
+          New-Item -ItemType Directory -Force $work | Out-Null
+          $p = Start-Process -FilePath $env:APP_EXE -ArgumentList '-workdir', $work, '-debug' -PassThru
+          Start-Sleep -Seconds 30
+          if ($p.HasExited) { throw "Updated Nagram exited before screenshot: $($p.ExitCode)" }
+          $bounds = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($bounds.Left, $bounds.Top, 0, 0, $bounds.Size)
+          $bmp.Save("$env:GITHUB_WORKSPACE\proof\02-after-update.png")
+          $g.Dispose(); $bmp.Dispose()
+          Get-Content (Join-Path $work 'log.txt') -TotalCount 8 | Write-Host
+          Copy-Item (Join-Path $work 'log.txt') "$env:GITHUB_WORKSPACE\proof\after-update-log.txt"
+          Get-Process Nagram -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 3
+
+      - name: Uninstall cleanly
+        shell: pwsh
+        run: |
+          $uninst = Get-ChildItem $env:APP_DIR -Filter 'unins*.exe' | Select-Object -First 1
+          if (-not $uninst) { throw 'Uninstaller not found' }
+          $u = Start-Process -FilePath $uninst.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          if ($u.ExitCode -ne 0) { throw "Uninstaller exit code $($u.ExitCode)" }
+          Start-Sleep -Seconds 5
+          if (Test-Path $env:APP_EXE) { throw 'Nagram.exe still exists after uninstall' }
+          $left = @(Get-ChildItem $env:APP_DIR -ErrorAction SilentlyContinue)
+          Write-Host "remaining entries under app dir: $($left.Count)"
+          $left | Select-Object -First 10 | ForEach-Object { Write-Host $_.Name }
+          if ($env:APP_DIR -and (Test-Path $env:APP_DIR)) { Remove-Item -Recurse -Force $env:APP_DIR }
+          Write-Host 'Uninstall check passed.'
+
+      - name: Upload screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: windows-proof
+          path: proof/**
+          retention-days: 14

@@ -284,7 +284,7 @@ def check_branch_files(stage):
 def publish(debs=None, deb=None, keep=2, only=False):
     """Publish apt-repo branch with the new deb and newest existing versions."""
     (ROOT / "build").mkdir(exist_ok=True)
-    out = run(["gh", "api", f"repos/{REPO_OWNER}/{REPO_NAME}", "--jq", ".private"]).stdout.decode().strip()
+    out = run(["gh", "api", f"repos/{REPO_OWNER}/{REPO_NAME}", "--jq", ".private"], capture_output=True, text=True).stdout.strip()
     if out != "false":
         raise AptRepoError(f"{REPO_OWNER}/{REPO_NAME} is not confirmed public")
     fetch_tmp, existing = fetch_branch_debs()

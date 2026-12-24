@@ -1,0 +1,100 @@
+name: Nagram Local Release.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build and publish.
+        required: true
+        type: string
+
+jobs:
+
+  windows:
+    name: Windows x64
+    uses: ./.github/workflows/nagram-win.yml
+    permissions:
+      contents: write
+      actions: write
+    with:
+      config: Release
+      ref: ${{ inputs.tag || github.ref_name }}
+      archs: '["x64"]'
+    secrets: inherit
+
+  publish:
+    name: Publish Windows x64
+    needs: [windows]
+    if: ${{ !cancelled() && needs.windows.result == 'success' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Clone.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+          persist-credentials: false
+          sparse-checkout: |
+            Telegram/build
+            tools/nagram
+
+      - name: Download packages.
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: release-*
+          path: packages
+          merge-multiple: true
+
+      - name: Publish Windows files.
+        run: |
+          VERSION="${TAG#v}"
+          mkdir upload
+          for file in packages/*; do
+            name="$(basename "$file")"
+            case "$name" in
+              Nagram-*) mv "$file" "upload/${name/Nagram-/Nagram-$VERSION-}" ;;
+              td-update-*) mv "$file" "upload/$name" ;;
+              *) echo "::warning::unexpected package $name" ;;
+            esac
+          done
+          ls -l upload
+          test -n "$(ls upload)"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" upload/* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" upload/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --verify-tag \
+              --title "Nagram Desktop $VERSION" \
+              --notes "Nagram Desktop $VERSION for Windows x64. Linux amd64 is available from the signed APT repository."
+          fi
+
+      - name: Update the Windows update feed.
+        run: |
+          shopt -s nullglob
+          packages=(upload/td-update-*)
+          if [ ${#packages[@]} -eq 0 ]; then
+            echo "::notice::No update package; update feed unchanged."
+            exit 0
+          fi
+          if ! gh release view updates --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release create updates \
+              --repo "$GITHUB_REPOSITORY" \
+              --prerelease \
+              --title "Update feed" \
+              --notes "Installed copies of Nagram Desktop read nagram-updates.json from here to find new versions."
+          fi
+          mkdir feed
+          gh release download updates --repo "$GITHUB_REPOSITORY" \
+            --pattern nagram-updates.json --dir feed || true
+          python3 tools/nagram/update_feed.py \
+            --feed feed/nagram-updates.json --tag "$TAG" "${packages[@]}"
+          gh release upload updates feed/nagram-updates.json --clobber --repo "$GITHUB_REPOSITORY"

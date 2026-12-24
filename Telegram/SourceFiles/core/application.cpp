@@ -1411,7 +1411,7 @@ bool Application::openInternalUrl(const QString &url, QVariant context) {
 }
 
 QString Application::changelogLink() const {
-	return u"https://github.com/NextAlone/Nagram-qt/releases"_q;
+	return u"https://github.com/ChAndrey06/Nagram-Qt/releases"_q;
 }
 
 bool Application::openCustomUrl(

@@ -398,7 +398,7 @@ MainMenu::MainMenu(
 
 	_telegram->setMarkedText(tr::link(
 		u"Nagram Desktop"_q,
-		u"https://github.com/NextAlone/Nagram-qt"_q));
+		u"https://github.com/ChAndrey06/Nagram-Qt"_q));
 	_telegram->setLinksTrusted();
 	// The canary version is too long for the "Version {version}" form.
 	_version->setMarkedText(

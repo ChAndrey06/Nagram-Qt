@@ -49,11 +49,11 @@ rpl::producer<TextWithEntities> Text2() {
 		lt_gpl_link,
 		rpl::single(tr::link(
 			"GNU GPL",
-			"https://github.com/NextAlone/Nagram-qt/blob/main/LICENSE")),
+			"https://github.com/ChAndrey06/Nagram-Qt/blob/main/LICENSE")),
 		lt_github_link,
 		rpl::single(tr::link(
 			"GitHub",
-			"https://github.com/NextAlone/Nagram-qt")),
+			"https://github.com/ChAndrey06/Nagram-Qt")),
 		tr::marked);
 }
 

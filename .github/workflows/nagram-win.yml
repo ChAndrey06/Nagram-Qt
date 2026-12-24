@@ -1,59 +1,17 @@
 name: Nagram Windows.
 
 on:
-  push:
-    branches:
-      - nagram-next
-      - main
-    paths-ignore:
-      - 'docs/**'
-      - '**.md'
-      - '!docs/building-win*.md'
-      - 'changelog.txt'
-      - 'LEGAL'
-      - 'LICENSE'
-      - '.github/**'
-      - '!.github/workflows/nagram-win.yml'
-      - 'lib/xdg/**'
-      - 'snap/**'
-      - 'Telegram/build/docker/**'
-      - 'Telegram/Resources/uwp/**'
-      - 'Telegram/SourceFiles/platform/linux/**'
-      - 'Telegram/SourceFiles/platform/mac/**'
-      - 'Telegram/Telegram/**'
-      - 'Telegram/configure.sh'
-      - 'Telegram/Telegram.plist'
-  pull_request:
-    paths-ignore:
-      - 'docs/**'
-      - '**.md'
-      - '!docs/building-win*.md'
-      - 'changelog.txt'
-      - 'LEGAL'
-      - 'LICENSE'
-      - '.github/**'
-      - '!.github/workflows/nagram-win.yml'
-      - 'lib/xdg/**'
-      - 'snap/**'
-      - 'Telegram/build/docker/**'
-      - 'Telegram/Resources/uwp/**'
-      - 'Telegram/SourceFiles/platform/linux/**'
-      - 'Telegram/SourceFiles/platform/mac/**'
-      - 'Telegram/Telegram/**'
-      - 'Telegram/configure.sh'
-      - 'Telegram/Telegram.plist'
-
   workflow_call:
     inputs:
       config:
         type: string
-        default: Debug
+        default: Release
       ref:
         type: string
         default: ""
       archs:
         type: string
-        default: '["x64","arm64"]'
+        default: '["x64"]'
 
 jobs:
 
@@ -488,28 +446,3 @@ jobs:
           path: installer\
           retention-days: 1
 
-  channel:
-    name: Channel
-    needs: windows
-    # The Debug and Release builds of a push to the default branch go to the
-    # assets channel in one post, even when one of them has failed; a
-    # release posts its own packages from nagram-release.yml.
-    if: ${{ !cancelled() && inputs.config != 'Release' && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch }}
-    uses: ./.github/workflows/nagram-channel.yml
-    permissions:
-      contents: read
-    with:
-      platform: windows
-    secrets: inherit
-
-  updates:
-    name: Updates
-    needs: windows
-    # The update packages of the Release build of a push to the default
-    # branch; a release publishes its own from nagram-release.yml.
-    if: ${{ !cancelled() && inputs.config != 'Release' && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch }}
-    uses: ./.github/workflows/nagram-ci-updates.yml
-    permissions:
-      contents: write
-    with:
-      platform: windows

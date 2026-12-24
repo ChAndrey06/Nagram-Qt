@@ -59,7 +59,7 @@ const auto kMeta = BuildHelper({
 		.title = tr::lng_nagram_source_code(),
 		.icon = { &st::menuIconLink },
 		.onClick = [] {
-			UrlClickHandler::Open(u"https://github.com/NextAlone/Nagram-qt"_q);
+			UrlClickHandler::Open(u"https://github.com/ChAndrey06/Nagram-Qt"_q);
 		},
 	});
 	builder.addSectionButton({

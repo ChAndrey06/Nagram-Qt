@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import re
 import subprocess
 import sys
@@ -185,11 +186,23 @@ def source_version():
     return found[0]
 
 
-def bump_and_tag(local_revision):
+def bump_and_tag(local_revision, marker="[release]", dry_run=False):
     upstream = source_version()
     revision = BASE_REVISION + local_revision - 1
     if revision > 999:
         raise ReleaseError("revision exceeds NagramRevision maximum 999")
+    original_head = run(
+        ["git", "-C", str(SRC), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    branch = run(
+        ["git", "-C", str(SRC), "branch", "--show-current"],
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    if branch != "local":
+        raise ReleaseError(f"releases must run on branch local, not {branch!r}")
     version_file = SRC / "Telegram/build/nagram_version"
     wanted = f"NagramRevision {revision}\nNagramChannel stable\n"
     status = run(
@@ -223,16 +236,28 @@ def bump_and_tag(local_revision):
                 "commit",
                 "-q",
                 "-m",
-                f"chore(release): {upstream}.{revision}",
+                f"chore(release): {upstream}.{revision} (local{local_revision}) {marker}",
+            ]
+        )
+    else:
+        run(
+            [
+                "git",
+                "-C",
+                str(SRC),
+                "-c",
+                f"user.name={AUTHOR_NAME}",
+                "-c",
+                f"user.email={AUTHOR_EMAIL}",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                f"chore(release): {upstream}.{revision} (local{local_revision}) {marker}",
             ]
         )
     tag = f"v{upstream}.{revision}"
-    exists = subprocess.run(
-        ["git", "-C", str(SRC), "rev-parse", "-q", "--verify", f"refs/tags/{tag}"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    ).returncode == 0
-    if not exists:
+    if not dry_run:
         run(
             [
                 "git",
@@ -254,22 +279,17 @@ def bump_and_tag(local_revision):
         capture_output=True,
         text=True,
     ).stdout.strip()
-    run(
-        [
-            "git",
-            "-C",
-            str(SRC),
-            "push",
-            "--quiet",
-            "origin",
-            "local",
-            f"refs/tags/{tag}",
-        ]
-    )
-    return tag, head
+    refspecs = ["local"] if dry_run else ["local", f"refs/tags/{tag}"]
+    run(["git", "-C", str(SRC), "push", "--quiet", "origin", *refspecs])
+    return tag, head, original_head
 
 
-def wait_for_windows(tag, head, deb):
+def restore_local_branch(original_head):
+    run(["git", "-C", str(SRC), "reset", "--hard", "-q", original_head])
+    run(["git", "-C", str(SRC), "push", "--quiet", "--force", "origin", "local"])
+
+
+def wait_for_windows(tag, head, deb=None, dry_run=False):
     run_id = None
     for _ in range(30):
         out = run(
@@ -307,10 +327,12 @@ def wait_for_windows(tag, head, deb):
     )
     if result.returncode != 0:
         raise ReleaseError(f"Windows CI run failed: https://github.com/{REPO}/actions/runs/{run_id}")
-    run(
-        ["gh", "release", "upload", tag, str(deb), "--clobber", "--repo", REPO],
-        check=False,
-    )
+    if not dry_run and deb is not None:
+        run(
+            ["gh", "release", "upload", tag, str(deb), "--clobber", "--repo", REPO],
+            check=False,
+        )
+    return run_id
 
 
 def main(argv=None):
@@ -321,14 +343,28 @@ def main(argv=None):
         required=True,
         help="local release number N: version <upstream>.<rev>+localN",
     )
-    parser.add_argument("--keep", type=int, default=2, help="package versions kept in apt repo")
+    parser.add_argument("--keep", type=int, default=2, help="package versions kept in apt pool")
     parser.add_argument("--skip-build", action="store_true")
     parser.add_argument("--skip-windows-wait", action="store_true")
     parser.add_argument("--no-tag", action="store_true", help="do not commit, tag or push source")
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="build-only: push a [dry-run] marker commit, wait for Windows CI, publish nothing",
+    )
+    parser.add_argument(
+        "--prepare-only",
+        action="store_true",
+        help="with --dry-run: run only the cached Windows library preparation job",
+    )
     args = parser.parse_args(argv)
+    if args.prepare_only and not args.dry_run:
+        parser.error("--prepare-only requires --dry-run")
+    if args.dry_run and args.no_tag:
+        parser.error("--dry-run needs the marker commit and local branch push")
     try:
         api_id, api_hash = read_properties()
-        tag = head = None
+        tag = head = original_head = None
         if not args.no_tag:
             target_version = (
                 f"{BASE_UPSTREAM}.{BASE_REVISION + args.local - 1}+local{args.local}"
@@ -336,12 +372,48 @@ def main(argv=None):
             if args.local < 1 or BASE_REVISION + args.local - 1 > 999:
                 raise ReleaseError("local revision is outside the NagramRevision range")
             apt_repo.check_new_version(target_version)
-            tag, head = bump_and_tag(args.local)
-            print(f"Tagged and pushed {tag}", flush=True)
+            marker = (
+                "[prepare-only]"
+                if args.prepare_only
+                else ("[dry-run]" if args.dry_run else "[release]")
+            )
+            tag, head, original_head = bump_and_tag(
+                args.local, marker=marker, dry_run=args.dry_run
+            )
+            if args.dry_run:
+                print(
+                    f"Pushed {marker} commit {head[:8]} on local (no tag) for {target_version}",
+                    flush=True,
+                )
+            else:
+                print(f"Tagged and pushed {tag}", flush=True)
+            if args.prepare_only:
+                run_id = wait_for_windows(tag, head, dry_run=True)
+                restore_local_branch(original_head)
+                print(
+                    f"Dry-run prepare complete (run {run_id}); local branch restored; no publication.",
+                    flush=True,
+                )
+                return 0
         if not args.skip_build:
             print("Building Linux Release ...", flush=True)
             build_linux(api_id, api_hash)
         verify_build_credentials(api_id, api_hash)
+        if args.dry_run:
+            out_dir = ROOT / "build" / "dry-run-deb"
+            deb, version = debmod.build(args.local, out_dir=out_dir)
+            print(f"Dry-run package: {deb} ({version}, {deb.stat().st_size} bytes)", flush=True)
+            run_id = wait_for_windows(tag, head, dry_run=True)
+            restore_local_branch(original_head)
+            print("Rebuilding Linux tree at restored source revision ...", flush=True)
+            build_linux(api_id, api_hash)
+            shutil.rmtree(out_dir, ignore_errors=True)
+            print(
+                f"Dry-run build complete (run {run_id}); local branch restored; "
+                "no tag, release, feed or apt publication.",
+                flush=True,
+            )
+            return 0
         deb, version = debmod.build(args.local)
         print(f"Package: {deb}")
         print(f"Version: {version}")
@@ -352,7 +424,7 @@ def main(argv=None):
         if tag and not args.skip_windows_wait:
             wait_for_windows(tag, head, deb)
         elif tag:
-            print(f"Windows CI started by tag {tag}; not waiting (--skip-windows-wait).", flush=True)
+            print(f"Windows CI started by marker push for {tag}; not waiting (--skip-windows-wait).", flush=True)
     except (
         ReleaseError,
         debmod.PackageError,

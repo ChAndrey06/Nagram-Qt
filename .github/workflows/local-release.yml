@@ -1,50 +1,79 @@
 name: Nagram Local Release.
 
+# Branch "local" is the cache scope for Windows builds: library preparation and
+# the application build both run on this branch, so a new tag no longer creates
+# a cold tag-scoped cache. A push only acts when the commit subject carries one
+# of the explicit markers below; there is no workflow_dispatch because this
+# workflow intentionally does not exist on the clean upstream mirror (main).
 on:
   push:
-    tags:
-      - 'v*'
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: Existing tag to build and publish.
-        required: true
-        type: string
+    branches:
+      - local
 
 jobs:
 
+  prepare:
+    name: Prepare Windows libraries
+    if: >-
+      contains(github.event.head_commit.message, '[release]')
+      || contains(github.event.head_commit.message, '[dry-run]')
+      || contains(github.event.head_commit.message, '[prepare-only]')
+    uses: ./.github/workflows/nagram-win-prepare.yml
+    permissions:
+      contents: read
+      actions: write
+    with:
+      ref: ${{ github.sha }}
+      archs: '["x64"]'
+
   windows:
     name: Windows x64
+    needs: [prepare]
+    if: >-
+      needs.prepare.result == 'success'
+      && (contains(github.event.head_commit.message, '[release]')
+          || contains(github.event.head_commit.message, '[dry-run]'))
     uses: ./.github/workflows/nagram-win.yml
     permissions:
       contents: write
       actions: write
     with:
       config: Release
-      ref: ${{ inputs.tag || github.ref_name }}
+      ref: ${{ github.sha }}
       archs: '["x64"]'
     secrets: inherit
 
   publish:
     name: Publish Windows x64
-    needs: [windows]
-    if: ${{ !cancelled() && needs.windows.result == 'success' }}
+    needs: [prepare, windows]
+    if: >-
+      !cancelled()
+      && needs.windows.result == 'success'
+      && contains(github.event.head_commit.message, '[release]')
+      && !contains(github.event.head_commit.message, '[dry-run]')
+      && !contains(github.event.head_commit.message, '[prepare-only]')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     env:
-      TAG: ${{ inputs.tag || github.ref_name }}
       GH_TOKEN: ${{ github.token }}
 
     steps:
       - name: Clone.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag || github.ref_name }}
+          ref: ${{ github.sha }}
           persist-credentials: false
           sparse-checkout: |
             Telegram/build
             tools/nagram
+
+      - name: Determine release tag
+        run: |
+          TAG="$(python3 tools/nagram/release_version.py)"
+          test -n "$TAG"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "Releasing $TAG"
 
       - name: Download packages.
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0

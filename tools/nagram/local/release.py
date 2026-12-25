@@ -321,12 +321,35 @@ def wait_for_windows(tag, head, deb=None, dry_run=False):
         time.sleep(10)
     if not run_id:
         raise ReleaseError(f"no local-release.yml run found for {tag} ({head})")
-    result = subprocess.run(
-        ["gh", "run", "watch", str(run_id), "--repo", REPO, "--exit-status"],
-        check=False,
-    )
-    if result.returncode != 0:
-        raise ReleaseError(f"Windows CI run failed: https://github.com/{REPO}/actions/runs/{run_id}")
+    print(f"Waiting for GitHub Actions run {run_id} ...", flush=True)
+    while True:
+        result = subprocess.run(
+            [
+                "gh",
+                "run",
+                "view",
+                str(run_id),
+                "--repo",
+                REPO,
+                "--json",
+                "status,conclusion",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0:
+            print("gh API request failed transiently; retrying in 30s", flush=True)
+        else:
+            info = json.loads(result.stdout)
+            if info.get("status") == "completed":
+                conclusion = info.get("conclusion")
+                if conclusion != "success":
+                    raise ReleaseError(
+                        f"Windows CI run finished with {conclusion!r}: "
+                        f"https://github.com/{REPO}/actions/runs/{run_id}"
+                    )
+                break
+        time.sleep(30)
     if not dry_run and deb is not None:
         run(
             ["gh", "release", "upload", tag, str(deb), "--clobber", "--repo", REPO],

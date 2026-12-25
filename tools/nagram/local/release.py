@@ -330,6 +330,12 @@ def main(argv=None):
         api_id, api_hash = read_properties()
         tag = head = None
         if not args.no_tag:
+            target_version = (
+                f"{BASE_UPSTREAM}.{BASE_REVISION + args.local - 1}+local{args.local}"
+            )
+            if args.local < 1 or BASE_REVISION + args.local - 1 > 999:
+                raise ReleaseError("local revision is outside the NagramRevision range")
+            apt_repo.check_new_version(target_version)
             tag, head = bump_and_tag(args.local)
             print(f"Tagged and pushed {tag}", flush=True)
         if not args.skip_build:

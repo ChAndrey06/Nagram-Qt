@@ -345,6 +345,32 @@ def check_small_files(stage, allowed):
                 raise AptRepoError(f"credential value found in {rel}")
 
 
+def check_new_version(version):
+    """Fail before tagging if version does not sort above every published version."""
+    check_public()
+    existing = subprocess.run(
+        ["gh", "release", "view", POOL_RELEASE, "--repo", REPO],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    if existing.returncode != 0:
+        return
+    tmp = Path(tempfile.mkdtemp(prefix="apt-history-", dir=ROOT / "build"))
+    try:
+        history = set(read_history(tmp))
+        for name in release_assets():
+            if ASSET_RE.fullmatch(name):
+                history.add(version_from_asset(name))
+        blocking = [v for v in history if v == version or version_gt(v, version)]
+        if blocking:
+            raise AptRepoError(
+                f"version {version} must sort above every ever-published version: "
+                + ", ".join(sort_versions_desc(blocking))
+            )
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def publish(debs=None, deb=None, keep=2, only=False, extra_history=()):
     """Publish the signed pool to release apt-pool and the tiny apt-repo branch."""
     (ROOT / "build").mkdir(exist_ok=True)
